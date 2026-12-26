@@ -22,6 +22,7 @@ import pages
 import windows
 
 FLAP = 0x2A  # AOL 7.0 opens with an OSCAR-style FLAP frame: 2A, channel, seq, length
+HELLO, FLAP_DATA = 1, 2  # channels. After the hello, UK builds switch to P3 and US builds stay with FLAP
 MAX_TRIES = 3  # wrong passwords per connection
 MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
@@ -38,6 +39,7 @@ class Link:
         self.tx = self.rx = p3.SEQ_MAX  # last DATA seq we sent / accepted
         self.record = record
         self.flap_seq = 0
+        self.flap = False  # True once the client sends its requests in FLAP frames
         self.no_crc = False
         self.stream_id = 0
         self.name = None  # screen name, once signed on
@@ -57,19 +59,30 @@ class Link:
             if isinstance(item, bytes):
                 self.record({"dir": "rx-junk", "hex": item.hex()})
                 continue
-            secret = item.payload[:2] in (b"Dd", windows.SIGN_ON)  # these hold a password
             self.record({"dir": "rx", "type": item.name, "tx": item.tx, "rx": item.rx, "crc_ok": item.crc_ok,
-                         "payload": item.payload[:2].decode() + " (not saved)" if secret else item.payload.hex()})
+                         "payload": self._loggable(item.payload)})
             out += self._reply(item)
         return out
 
+    @staticmethod
+    def _loggable(payload: bytes) -> str:
+        if payload[:2] in (b"Dd", windows.SIGN_ON):  # these hold a password
+            return payload[:2].decode() + " (not saved)"
+        return payload.hex()
+
     def _flap(self, channel: int, data: bytes) -> bytes:
-        self.record({"dir": "rx", "type": f"FLAP{channel}", "payload": data.hex()})
-        if channel != 1 or data != FLAP_VERSION:
-            return b""  # only the version hello is understood so far
-        raw = bytes([FLAP, 1]) + self.flap_seq.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
+        self.record({"dir": "rx", "type": f"FLAP{channel}", "payload": self._loggable(data)})
+        if channel == HELLO and data == FLAP_VERSION:
+            return self._send_flap(HELLO, data)
+        if channel == FLAP_DATA:  # holds the same request a P3 DATA frame would
+            self.flap = True
+            return self._token(data[:2], data[4:])
+        return b""
+
+    def _send_flap(self, channel: int, data: bytes) -> bytes:
+        raw = bytes([FLAP, channel]) + self.flap_seq.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
         self.flap_seq = (self.flap_seq + 1) & 0xFFFF
-        self.record({"dir": "tx", "type": "FLAP1", "hex": raw.hex()})
+        self.record({"dir": "tx", "type": f"FLAP{channel}", "hex": raw.hex()})
         return raw
 
     def _reply(self, frame: p3.Frame) -> bytes:
@@ -161,6 +174,8 @@ class Link:
         return b"".join(self._data(head + piece) for piece in fdo.split(atoms, MAX_STREAM))
 
     def _data(self, payload: bytes) -> bytes:
+        if self.flap:
+            return self._send_flap(FLAP_DATA, payload)
         self.tx = p3.next_seq(self.tx)
         return self._send(p3.DATA, payload)
 

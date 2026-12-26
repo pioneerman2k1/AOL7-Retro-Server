@@ -116,6 +116,31 @@ class LinkTests(unittest.TestCase):
         self.assertEqual((ack.type, reply.type, reply.tx, reply.payload[:2]), (p3.ACK, p3.DATA, 16, b"aT"))
         self.assertIn((fdo.ASYNC_ONLINE, b""), fdo.decode(reply.payload[2:]))
 
+    def test_us_build_signs_on_inside_flap_frames(self):
+        def request(payload):
+            return b"\x2a\x02\0\0" + len(payload).to_bytes(2, "big") + payload
+
+        def replies(raw):
+            found = []
+            while raw:
+                self.assertEqual((raw[:2], int.from_bytes(raw[2:4], "big")), (b"\x2a\x02", len(found) + first))
+                end = 6 + int.from_bytes(raw[4:6], "big")
+                found.append(raw[6:end])
+                raw = raw[end:]
+            return found
+
+        log, first = [], 1
+        link = Link(log.append, OneMember())
+        link.feed(bytes.fromhex("2a010000000400000001"))
+        opening = fdo.stream(fdo.atom(fdo.DE_DATA, b"New User  "), fdo.atom(fdo.DE_DATA, b" "))
+        raw = request(b"01\0\1" + bytes(20)) + request(b"Dd\0\1" + opening)
+        out = replies(b"".join(link.feed(bytes([b])) for b in raw))
+        self.assertIn(b"Password:", out[-1])
+        first += len(out)
+        fields = fdo.stream(fdo.atom(fdo.DE_DATA, b"Tester"), fdo.atom(fdo.DE_DATA, b"right1"))
+        self.assertIn(b"Welcome, Tester", replies(link.feed(request(windows.SIGN_ON + b"\0\1" + fields)))[-1])
+        self.assertNotIn(b"right1".hex(), str(log))
+
     def test_password_is_not_recorded(self):
         log = []
         link = Link(log.append, OneMember())

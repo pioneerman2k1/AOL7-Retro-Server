@@ -4,7 +4,7 @@ Setup, pages and encryption are covered in [SETUP.md](SETUP.md).
 Tests: `python -m unittest`
 
 ## State
-Tested with a real AOL 7.0 client (UK build, rev. 4114.540) on Windows 98:
+Tested with real AOL 7.0 clients (UK rev. 4114.540 and US rev. 4114.566) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Mail, chat, instant messages and the web do not work.
 
@@ -13,6 +13,12 @@ through the relay. Mail, chat, instant messages and the web do not work.
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `server.py`: the server.
+
+Two framings, chosen by the client after the FLAP hello:
+- UK 4114.540 switches to P3 (steps 2-3 below).
+- US 4114.566 stays with FLAP: each request is one frame on channel 2 holding what a P3
+  DATA frame would (token, stream id, atoms). There is no INIT, ACK or CRC, and replies
+  go the same way.
 
 What happens on the wire:
 1. Client: FLAP hello `2a01241c000400000001`. Server: `2a010000000400000001`.
@@ -33,7 +39,8 @@ What happens on the wire:
 The client sends `Wh` and waits for a reply we cannot produce. In `tool\sec.cct` a
 flag at file offset 0x236D4 (address 0x6C8236D4) decides whether this runs. At 0 the
 client skips straight to "sign-on may proceed", as in AOL 4.0's `aolsec.aol`.
-`patch_client.py` sets it, checks the file's SHA-1 first, and can undo it.
+`patch_client.py` finds the flag through two code patterns that read it, so other builds
+may work; both must point to the same flag. It can undo the change.
 The session is then unencrypted, hence relay.py. Restoring AOL's own scheme would mean
 replacing the AOL certificates stored (scrambled) in sec.cct and rebuilding its custom
 handshake, to end up with ciphers from around 2000. Not worth it.

@@ -40,13 +40,16 @@ TCP port 5190.
 **Turn off its security handshake.** AOL 7.0 only trusts AOL's own servers, so one byte
 in one of its files has to change:
 
-1. Close AOL. Copy `C:\Program Files\AOL 7.0\tool\sec.cct` to the computer with Python,
-   and keep a spare copy.
-2. Run `python patch_client.py <path to the copied sec.cct>`
+1. Close AOL. Find `tool\sec.cct` in AOL's folder, usually `C:\Program Files\America Online 7.0`
+   (US) or `C:\Program Files\AOL 7.0` (UK). Copy it to the computer with Python, and keep a
+   spare copy.
+2. Run `python patch_client.py <path to the copied sec.cct>`. Add `--check` to only look.
 3. Copy the changed file back over the original.
 
-The tool refuses files it does not recognize. It knows AOL 7.0 revision 4114.540 (UK);
-other versions need the same byte found again (see [NOTES.md](NOTES.md)).
+The tool finds the right byte by itself, and changes nothing if it is not certain. AOL
+7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. Other 7.0
+builds are experimental: if the tool says "not tested yet", please report whether sign-on
+works. The About item in the Help menu shows the revision.
 
 **Point AOL at your server.** On the old computer, create a file named `hosts` with no
 extension in `C:\WINDOWS` (or add to the one there), containing:
