@@ -4,3 +4,5 @@ __pycache__/
 *.crt
 accounts.json*
 buddies/
+setup-tool/*.exe
+setup-tool/*.res

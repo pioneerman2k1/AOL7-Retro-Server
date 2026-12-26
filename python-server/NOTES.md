@@ -16,6 +16,7 @@ Mail, chat rooms and the web do not work.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `tunnel.py`: the private network inside the connection that messaging uses.
 - `server.py`: the server.
+- `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
 
 Two framings, chosen by the client after the FLAP hello:
 - UK 4114.540 switches to P3 (steps 2-3 below).

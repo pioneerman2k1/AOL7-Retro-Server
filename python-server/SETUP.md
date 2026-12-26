@@ -37,27 +37,42 @@ TCP port 5190.
 
 ## 4. Prepare AOL 7.0 (once per old computer)
 
-**Turn off its security handshake.** AOL 7.0 only trusts AOL's own servers, so one byte
-in one of its files has to change:
+AOL 7.0 only trusts AOL's own servers, so it needs two small changes: its security
+handshake turned off (one byte in one of its files), and your server's address in place of
+AOL's. A small program does both, on the old computer itself.
+
+**Get the program.** Run `setup-tool\build.bat` on a Windows PC with
+[LLVM](https://llvm.org) and Visual Studio's C++ tools. It makes `aol7setup.exe`, a single
+small file that also runs on Windows 98. To save people typing, put a text file named
+`server.txt` with only your server's address in it next to the program.
+
+**Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
+
+1. It finds AOL by itself. If not, click **Browse**.
+2. Type `<server address>` and click **Set up**.
+3. It says whether your server answers.
+
+**Undo** puts AOL's file back exactly and removes the address. The `hosts` file as it was
+the first time is kept as `hosts.old`.
+
+AOL 7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. If the
+program says your version was not tried yet, please report whether sign-on works. The About
+item in the Help menu shows the revision.
+
+### By hand instead
 
 1. Close AOL. Find `tool\sec.cct` in AOL's folder, usually `C:\Program Files\America Online 7.0`
    (US) or `C:\Program Files\AOL 7.0` (UK). Copy it to the computer with Python, and keep a
    spare copy.
-2. Run `python patch_client.py <path to the copied sec.cct>`. Add `--check` to only look.
+2. Run `python patch_client.py <path to the copied sec.cct>`. Add `--check` to only look. It
+   changes nothing if it is not certain.
 3. Copy the changed file back over the original.
+4. On the old computer, create a file named `hosts` with no extension in `C:\WINDOWS` (or
+   add to the one there), containing:
 
-The tool finds the right byte by itself, and changes nothing if it is not certain. AOL
-7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. Other 7.0
-builds are experimental: if the tool says "not tested yet", please report whether sign-on
-works. The About item in the Help menu shows the revision.
+       <server address>    AmericaOnline.aol.com
 
-**Point AOL at your server.** On the old computer, create a file named `hosts` with no
-extension in `C:\WINDOWS` (or add to the one there), containing:
-
-    <server address>    AmericaOnline.aol.com
-
-Check it with `ping AmericaOnline.aol.com` in an MS-DOS window: it should show your
-server's address.
+   `ping AmericaOnline.aol.com` in an MS-DOS window should now show your server's address.
 
 ## 5. Sign on
 
@@ -94,7 +109,8 @@ to the old one, they run:
 Instant messages take the same encrypted way. The server can read them, so tell people
 whose server it is.
 
-In the old computer's `hosts` file, use `<relay address>` instead of `<server address>`.
+On the old computer, run the setup program again with `<relay address>` instead of
+`<server address>`.
 Do not open port 5190 to the internet; only 5191 is encrypted.
 
 ## Make it yours
@@ -107,8 +123,9 @@ without a restart. `welcome.txt` opens at sign-on.
 
 | What you see | Try |
 |---|---|
-| "AOL was unable to connect" at step 2 of sign-on | Is the server running? Does the ping above show the right address? Is a firewall blocking the port? |
-| Stuck at "Checking password", then disconnected | `sec.cct` on the old computer is not the patched one |
+| "AOL was unable to connect" at step 2 of sign-on | Is the server running? Does the setup program say that it answers? Is a firewall blocking the port? |
+| Stuck at "Checking password", then disconnected | AOL is not prepared: run the setup program (step 4) |
+| The setup program says "Close AOL" but it is closed | On newer Windows, right-click the program and choose Run as administrator |
 | "do not match an account" | Check `python accounts.py list`. After 10 wrong tries a name is refused for 15 minutes |
 | Signed on, but no Buddy List and Send does nothing | Wait 10 seconds. Then look in the newest file in `captures` for "no messaging"; restart the old computer and sign on again |
 | AOL freezes after the server was stopped | End AOL with Ctrl+Alt+Del and open it again |
