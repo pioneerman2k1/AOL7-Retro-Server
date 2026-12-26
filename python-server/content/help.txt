@@ -1,0 +1,5 @@
+Help
+Press Ctrl+K, type a keyword, and press Enter.
+
+Keywords on this server:
+{keywords}

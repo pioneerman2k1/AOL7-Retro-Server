@@ -1,0 +1,4 @@
+About This Server
+A hobby project that rebuilds the server side of AOL 7.0 from how the original program behaves.
+
+It is not connected to or endorsed by AOL. Mail, chat and instant messages do not work yet.

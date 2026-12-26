@@ -1,0 +1,4 @@
+Server News
+The server is up.
+
+To change this page, edit content/news.txt on the server. The next person to open it sees the new version.

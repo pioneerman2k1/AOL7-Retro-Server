@@ -1,0 +1,6 @@
+Welcome, {name}!
+You are online.
+
+This is a small, privately run server, rebuilt from scratch so AOL 7.0 has somewhere to sign on to again.
+
+Use the buttons below, or press Ctrl+K and type a keyword.

@@ -68,6 +68,8 @@ In short: we went from *"the client refuses every connection"* to a fully workin
 ### Run
 Start the servers, point the client's connection configuration at the local machine, and sign in.
 
+A separate, self-contained server with step-by-step instructions is in [python-server](python-server/SETUP.md).
+
 ---
 
 ## ⚠️ Disclaimer
