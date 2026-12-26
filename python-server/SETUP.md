@@ -67,6 +67,11 @@ server's address.
 
 The Welcome window opens. Press Ctrl+K and type `help` for the list of pages.
 
+**Messages and buddies.** The Buddy List opens a few seconds after sign-on. Click
+**Setup** there to add people, or press Ctrl+I to write an instant message. Both people
+need an account on your server and must be signed on. Lists are kept in the `buddies`
+folder; the text of messages is never saved.
+
 ## 6. Encrypt it (needed beyond a network you trust)
 
 AOL sends everything readable, passwords included. `relay.py` runs on a modern computer
@@ -86,6 +91,9 @@ to the old one, they run:
 
     python relay.py <server address> --cert server.crt --listen <relay address>
 
+Instant messages take the same encrypted way. The server can read them, so tell people
+whose server it is.
+
 In the old computer's `hosts` file, use `<relay address>` instead of `<server address>`.
 Do not open port 5190 to the internet; only 5191 is encrypted.
 
@@ -102,6 +110,7 @@ without a restart. `welcome.txt` opens at sign-on.
 | "AOL was unable to connect" at step 2 of sign-on | Is the server running? Does the ping above show the right address? Is a firewall blocking the port? |
 | Stuck at "Checking password", then disconnected | `sec.cct` on the old computer is not the patched one |
 | "do not match an account" | Check `python accounts.py list`. After 10 wrong tries a name is refused for 15 minutes |
+| Signed on, but no Buddy List and Send does nothing | Wait 10 seconds. Then look in the newest file in `captures` for "no messaging"; restart the old computer and sign on again |
 | AOL freezes after the server was stopped | End AOL with Ctrl+Alt+Del and open it again |
 
 `captures` holds a log of each connection, without passwords. It does include keywords and

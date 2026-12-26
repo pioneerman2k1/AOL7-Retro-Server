@@ -4,15 +4,20 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
 import fdo
+import oscar
 import p3
 import pages
 import relay
+import tunnel
 import windows
 from server import Link, Server, tls_context
+from test_tunnel import Caller
+from tunnel import ACK, SYN, packet
 
 
 def client(tx, kind, payload=b""):
@@ -244,6 +249,139 @@ class SocketTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make certificates")
+def token(name, body=b""):
+    data = name + body
+    return b"\x2a\x02\0\0" + len(data).to_bytes(2, "big") + data
+
+
+def wrapped(packet):
+    return token(b"yc", tunnel.field(0, packet))
+
+
+class AnyMember:
+    def check(self, name, password):
+        return name
+
+
+class Phone:
+    """A signed-on US client with its messaging connection, over a real socket."""
+
+    def __init__(self, address, name):
+        self.sock = socket.create_connection(address, 5)
+        self.sock.settimeout(5)
+        self.stream = self.sock.makefile("rb")
+        self.caller = Caller(self)
+        fields = [fdo.atom(fdo.DE_DATA, v.encode()) for v in (name, "secret")]
+        self.sock.sendall(token(b"Dd", b"\0\0" + fdo.stream(*fields)))
+        self.caller.send(SYN)
+        self.wait(10)  # the server speaks first
+        self.caller.send(ACK, b"\x2a\x01\0\0\0\x05\0\0\0\x01x")
+        self.wait(20)
+        self.request(b"\0\1\0\2" + bytes(6))
+        self.request(b"\0\1\0\x0e" + bytes(6))
+        self.wait(60)
+
+    def receive(self, packet):  # what Caller sends
+        self.sock.sendall(wrapped(packet))
+
+    def take(self):
+        found, self.packets = self.packets, []
+        return found
+
+    def wait(self, size):
+        while len(self.caller.got) < size:
+            head = self.stream.read(6)
+            data = self.stream.read(int.from_bytes(head[4:6], "big"))
+            self.packets = [packet for _, packet in tunnel.fields(data[2:])] if data[:2] == b"yc" else []
+            self.caller.hear()
+
+    def request(self, snac):
+        self.caller.send(ACK, b"\x2a\x02\0\0" + len(snac).to_bytes(2, "big") + snac)
+
+    def close(self):
+        self.stream.close()
+        self.sock.close()
+
+
+class MessagingTests(unittest.TestCase):
+    def ask(self, text):
+        link = Link(members=OneMember())
+        link.feed(sign_on("Tester", "right1"))
+        return [f.payload for f in frames(link.feed(client(17, p3.DATA, bytes.fromhex(text)))) if f.kind == p3.DATA]
+
+    def test_network_over_udp_is_refused_and_inside_the_connection_accepted(self):
+        self.assertEqual(self.ask("7965070100120101 0f04c000020a 10021446 05020578"), [bytes.fromhex("79650800")])
+        self.assertEqual(self.ask("79610701000c01010d0101170101180101050205dc"), [bytes.fromhex("79610304c0000202")])
+        self.assertEqual(self.ask("7965080101"), [])
+        self.assertEqual(self.ask("7961080101"), [])
+
+    def test_client_learns_its_name_and_the_messaging_server(self):
+        self.assertIn(fdo.atom(fdo.SCREEN_NAME, b"Tester"), Link(members=OneMember()).feed(sign_on("Tester", "right1")))
+        self.assertIn((fdo.BUDDY_CONNECT, b"1:192.0.2.1:5190:0"), fdo.decode(self.ask("42520003")[0][2:]))
+
+    def test_damaged_frames_are_not_saved_once_signed_on(self):
+        log = []
+        link = Link(log.append, OneMember())
+        link.feed(sign_on("Tester", "right1"))
+        link.feed(b"junk a secret\r" * 3)
+        self.assertIn("rx-junk", [entry["dir"] for entry in log])
+        self.assertNotIn(b"a secret".hex(), str(log))
+
+    def test_no_messaging_before_sign_on(self):
+        link = Link(members=OneMember())
+        caller = Caller(link.tunnel)
+        link.feed(wrapped(packet(caller.me, (tunnel.SERVER, tunnel.PORT), 1, 0, SYN)))
+        self.assertIsNone(link.tunnel.peer)
+
+    def talk(self, address, hub, folder):
+        ann, bob = Phone(address, "Ann Example"), Phone(address, "Bob Example")
+        self.addCleanup(ann.close)
+        self.addCleanup(bob.close)
+        before = len(bob.caller.got)
+        ann.request(b"\0\4\0\6" + bytes(6) + b"COOKIE00\0\1" + oscar.text("Bob Example") + oscar.tlv(2, b"a secret"))
+        bob.wait(before + 60)
+        self.assertTrue(bob.caller.got.endswith(oscar.tlv(2, b"a secret")))
+        logs = b"".join(f.read_bytes() for f in folder.glob("*.jsonl"))
+        self.assertIn(b"SNAC 04/07", logs)
+        self.assertNotIn(b"a secret".hex().encode(), logs)
+        self.assertEqual(set(hub.sessions), {"annexample", "bobexample"})
+        bob.close()
+        for _ in range(100):
+            if "bobexample" not in hub.sessions:
+                return
+            time.sleep(0.05)
+        self.fail("still online after the connection ended")
+
+    def serve(self, folder, tls=None):
+        hub = oscar.Hub()
+        server = Server(("127.0.0.1", 0), folder / "captures", tls, AnyMember(), hub)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address, hub
+
+    def test_two_members_talk(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:  # logs may still be open
+            address, hub = self.serve(Path(name))
+            self.talk(address, hub, Path(name) / "captures")
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a certificate")
+    def test_two_members_talk_through_the_encrypting_relay(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
+            folder = Path(name)
+            cert, key = folder / "a.crt", folder / "a.key"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                            "-nodes", "-days", "2", "-subj", "/CN=aol7", "-keyout", key, "-out", cert],
+                           check=True, capture_output=True)
+            (host, port), hub = self.serve(folder, tls_context(cert, key))
+            loop = asyncio.new_event_loop()
+            threading.Thread(target=loop.run_forever, daemon=True).start()
+            front = asyncio.run_coroutine_threadsafe(
+                relay.start(host, port, relay.tls_context(cert), "127.0.0.1", 0), loop).result(5)
+            self.talk(front.sockets[0].getsockname(), hub, folder / "captures")
+            loop.call_soon_threadsafe(front.close)
+
+
 class EncryptionTest(unittest.TestCase):
     def test_relay_encrypts_and_rejects_other_servers(self):
         with tempfile.TemporaryDirectory() as name:

@@ -1,0 +1,365 @@
+"""Instant messages and buddy lists.
+
+AOL 7.0 leaves these to a built-in copy of AIM, which opens its own connection (see
+tunnel.py) and speaks AIM's protocol, OSCAR. Requests ("SNACs") carry a family and a type:
+1 general, 2 profiles, 3 who is online, 4 messages, 9 privacy, 0x13 the stored buddy list.
+"""
+import json
+import os
+import struct
+import threading
+import time
+from pathlib import Path
+
+from accounts import key
+
+FLAP = 0x2A
+HELLO, SNAC, GOODBYE = 1, 2, 4  # channels
+VERSION = bytes.fromhex("00000001")
+FAMILIES = {1: 3, 2: 1, 3: 1, 4: 1, 9: 1, 0x13: 3}  # family -> version
+MAX_ITEMS, MAX_ITEM, MAX_MESSAGE, MAX_PROFILE = 1000, 1024, 8000, 4096
+MAX_BUFFER = 70000  # one full FLAP frame
+BUDDY, DENY, MODE = 0, 3, 4  # kinds of list items
+PERMIT = 2
+NOT_ONLINE, NOT_SUPPORTED, TOO_LONG = 4, 8, 0x0A  # error codes
+MEMBER, AWAY = 0x04, 0x20  # who someone is: without MEMBER, AOL warns of "an Internet user"
+ALLOW_ALL, BLOCK_ALL, ONLY_PERMITTED, NOT_DENIED, ONLY_BUDDIES = 1, 2, 3, 4, 5  # privacy settings
+
+
+def tlv(kind: int, data: bytes) -> bytes:
+    return struct.pack(">HH", kind, len(data)) + data
+
+
+def read_tlvs(data: bytes) -> list:
+    found, i = [], 0
+    while i + 4 <= len(data):
+        kind, size = struct.unpack_from(">HH", data, i)
+        if i + 4 + size > len(data):
+            break
+        found.append((kind, data[i + 4:i + 4 + size]))
+        i += 4 + size
+    return found
+
+
+def text(name: str) -> bytes:
+    raw = name.encode("latin-1", "replace")
+    return bytes([len(raw)]) + raw
+
+
+def read_names(data: bytes) -> list:
+    names = []
+    while data:
+        names.append(data[1:1 + data[0]].decode("latin-1"))
+        data = data[1 + data[0]:]
+    return names
+
+
+class Hub:
+    """Everyone connected for messages, and their stored buddy lists."""
+
+    def __init__(self, folder: Path = None):
+        self.folder = folder  # None keeps the lists in memory only
+        self.lock = threading.RLock()
+        self.sessions = {}  # key -> Session
+        self.lists = {}     # key -> {(group, id): [name, kind, data]}
+
+    def items(self, name: str) -> dict:
+        k = key(name)
+        if k not in self.lists:
+            self.lists[k] = {}
+            if self.folder and (path := self.folder / f"{k}.json").exists():
+                self.lists[k] = {(g, i): [n, kind, bytes.fromhex(d)] for g, i, n, kind, d
+                                 in json.loads(path.read_text(encoding="utf-8"))}
+        return self.lists[k]
+
+    def save(self, name: str):
+        if not self.folder:
+            return
+        self.folder.mkdir(mode=0o700, exist_ok=True)
+        path = self.folder / f"{key(name)}.json"
+        rows = [[g, i, n, kind, d.hex()] for (g, i), (n, kind, d) in self.items(name).items()]
+        temporary = path.with_name(path.name + ".new")
+        temporary.write_text(json.dumps(rows), encoding="utf-8")
+        os.replace(temporary, path)
+
+    def blocks(self, owner: str, other: str) -> bool:
+        """Has ``owner`` chosen not to be reached by ``other``?"""
+        names = {kind: set() for kind in (BUDDY, PERMIT, DENY)}
+        mode = NOT_DENIED
+        for name, kind, data in self.items(owner).values():
+            if kind in names:
+                names[kind].add(key(name))
+            elif kind == MODE:
+                setting = dict(read_tlvs(data)).get(0xCA, b"")
+                mode = setting[0] if setting else mode
+        k = key(other)
+        return {ALLOW_ALL: False, BLOCK_ALL: True, ONLY_PERMITTED: k not in names[PERMIT],
+                ONLY_BUDDIES: k not in names[BUDDY]}.get(mode, k in names[DENY])
+
+
+class Session:
+    """One messaging connection. ``send`` must queue the bytes and return at once."""
+
+    def __init__(self, hub: Hub, name: str, send, close=lambda: None, record=lambda entry: None):
+        self.hub, self.name, self.send_raw, self.close, self.record = hub, name, send, close, record
+        self.buf = bytearray()
+        self.seq = 0
+        self.started = self.ready = False
+        self.flap(HELLO, VERSION)  # the server speaks first
+        self.since = int(time.time())
+        self.watching = set()  # buddies named by the client itself, not in the stored list
+        self.profile = {}      # 1 profile type, 2 profile, 3 away type, 4 away message, 5 abilities
+
+    def start(self):
+        with self.hub.lock:
+            self.started = True
+            old = self.hub.sessions.get(key(self.name))
+            self.hub.sessions[key(self.name)] = self
+            if old:  # signed on again elsewhere
+                old.leave()
+            self.snac(1, 3, b"".join(struct.pack(">H", f) for f in FAMILIES))
+
+    def leave(self):
+        with self.hub.lock:
+            if self.hub.sessions.get(key(self.name)) is self:
+                del self.hub.sessions[key(self.name)]
+                self.announce(online=False)
+            self.started = self.ready = False
+            self.flap(GOODBYE, b"")
+            self.close()
+
+    # frames
+
+    def flap(self, channel: int, data: bytes):
+        self.send_raw(struct.pack(">BBHH", FLAP, channel, self.seq, len(data)) + data)
+        self.seq = (self.seq + 1) & 0xFFFF
+
+    def snac(self, family: int, kind: int, data: bytes = b"", request: int = 0):
+        self.record({"dir": "tx", "type": f"SNAC {family:02x}/{kind:02x}", "payload": f"{len(data)} bytes"})
+        self.flap(SNAC, struct.pack(">HHHI", family, kind, 0, request) + data)
+
+    def feed(self, data: bytes):
+        self.buf += data
+        while len(self.buf) >= 6:
+            size = 6 + int.from_bytes(self.buf[4:6], "big")
+            if self.buf[0] != FLAP or len(self.buf) > MAX_BUFFER + 6:
+                return self.leave()
+            if len(self.buf) < size:
+                return None
+            channel, body = self.buf[1], bytes(self.buf[6:size])
+            del self.buf[:size]
+            if channel == GOODBYE:
+                return self.leave()
+            if channel == HELLO and not self.started:
+                self.start()  # it carries a ticket, not needed: this member has signed on already
+            if channel == SNAC and len(body) >= 10 and self.started:
+                family, kind, _, request = struct.unpack_from(">HHHI", body)
+                # contents are private: only what was asked is recorded
+                self.record({"dir": "rx", "type": f"SNAC {family:02x}/{kind:02x}", "payload": f"{len(body) - 10} bytes"})
+                with self.hub.lock:
+                    self.answer(family, kind, body[10:], request)
+
+    def answer(self, family: int, kind: int, data: bytes, request: int):
+        handler = getattr(self, f"on_{family:02x}_{kind:02x}", None)
+        if not handler:
+            self.record({"dir": "note", "type": "not supported", "payload": f"SNAC {family:02x}/{kind:02x}"})
+            return self.snac(family, 1, struct.pack(">H", NOT_SUPPORTED), request)
+        try:
+            handler(data, request)
+        except (IndexError, struct.error):
+            self.record({"dir": "note", "type": "unreadable", "payload": f"SNAC {family:02x}/{kind:02x}"})
+
+    # 1: general
+
+    def on_01_17(self, data, request):  # versions
+        self.snac(1, 0x18, b"".join(struct.pack(">HH", f, v) for f, v in FAMILIES.items()), request)
+
+    def on_01_06(self, data, request):  # speed limits: one generous class for everything
+        limits = struct.pack(">HIIIIIII", 1, 80, 2500, 2000, 1500, 800, 6000, 6000) + bytes(5)
+        pairs = [(f, kind) for f in FAMILIES for kind in range(1, 0x20)]
+        group = struct.pack(">HH", 1, len(pairs)) + b"".join(struct.pack(">HH", *pair) for pair in pairs)
+        self.snac(1, 7, struct.pack(">H", 1) + limits + group, request)
+
+    def on_01_0e(self, data, request):  # who am I
+        self.snac(1, 0x0F, self.info(), request)
+
+    def on_01_02(self, data, request):  # the client has finished setting up
+        self.ready = True
+        self.show_buddies(self.buddies())
+        self.announce()
+
+    def ignore(self, data, request):
+        """Accepted, and nothing to answer: speed limits seen, privacy flags, idle time, keep-alive."""
+
+    on_01_08 = on_01_14 = on_01_11 = on_01_16 = on_01_1e = ignore
+
+    def info(self) -> bytes:
+        tlvs = [tlv(1, struct.pack(">H", MEMBER | (AWAY if self.profile.get(4) else 0))),
+                tlv(0x0F, struct.pack(">I", int(time.time()) - self.since)), tlv(3, struct.pack(">I", self.since))]
+        if self.profile.get(5):
+            tlvs.append(tlv(0x0D, self.profile[5]))
+        return text(self.name) + struct.pack(">HH", 0, len(tlvs)) + b"".join(tlvs)
+
+    # 2: profiles and away messages
+
+    def on_02_02(self, data, request):
+        self.snac(2, 3, tlv(1, struct.pack(">H", MAX_PROFILE)) + tlv(2, struct.pack(">H", 32)), request)
+
+    def on_02_04(self, data, request):
+        away = bool(self.profile.get(4))
+        for kind, value in read_tlvs(data):
+            self.profile[kind] = value[:MAX_PROFILE]
+        if self.ready and bool(self.profile.get(4)) != away:
+            self.announce()
+
+    def on_02_05(self, data, request):
+        self.profile_of(struct.unpack_from(">H", data)[0], read_names(data[2:])[0], request)
+
+    def on_02_15(self, data, request):  # the same, with a set of flags
+        flags = struct.unpack_from(">I", data)[0]
+        self.profile_of(3 if flags & 2 else 1, read_names(data[4:])[0], request)
+
+    def profile_of(self, wanted: int, name: str, request: int):
+        other = self.reach(name)
+        if not other:
+            return self.snac(2, 1, struct.pack(">H", NOT_ONLINE), request)
+        kinds = (3, 4) if wanted == 3 else (1, 2)
+        parts = b"".join(tlv(k, other.profile[k]) for k in kinds if other.profile.get(k))
+        self.snac(2, 6, other.info() + parts, request)
+
+    # 3: who is online
+
+    def on_03_02(self, data, request):
+        self.snac(3, 3, tlv(1, struct.pack(">H", MAX_ITEMS)) + tlv(2, struct.pack(">H", MAX_ITEMS)), request)
+
+    def on_03_04(self, data, request):
+        new = {key(n) for n in read_names(data)[:MAX_ITEMS - len(self.watching)]}
+        self.watching |= new
+        if self.ready:
+            self.show_buddies(new)
+
+    def on_03_05(self, data, request):
+        self.watching -= {key(n) for n in read_names(data)}
+
+    def buddies(self) -> set:
+        return self.watching | {key(n) for n, kind, _ in self.hub.items(self.name).values() if kind == BUDDY}
+
+    def reach(self, name: str):
+        """The other member's session, unless offline or one of the two blocks the other."""
+        other = self.hub.sessions.get(key(name))
+        if not other or not other.ready or self.hub.blocks(other.name, self.name) or self.hub.blocks(self.name, name):
+            return None
+        return other
+
+    def show_buddies(self, names):
+        for name in names:
+            if other := self.reach(name):
+                self.snac(3, 0x0B, other.info())
+
+    def announce(self, online: bool = True):
+        """Tell everyone who has this member on their list."""
+        for other in list(self.hub.sessions.values()):
+            if other is not self and other.ready and key(self.name) in other.buddies():
+                if not online or not other.reach(self.name):
+                    other.snac(3, 0x0C, text(self.name) + struct.pack(">HH", 0, 0))
+                else:
+                    other.snac(3, 0x0B, self.info())
+
+    # 4: messages
+
+    def on_04_04(self, data, request):
+        self.snac(4, 5, struct.pack(">HIHHHI", 0, 0x0B, MAX_MESSAGE, 999, 999, 0), request)
+
+    on_04_02 = ignore  # message settings
+
+    def on_04_06(self, data, request):
+        cookie, channel = data[:8], struct.unpack_from(">H", data, 8)[0]
+        name = read_names(data[10:11 + data[10]])[0]
+        parts = read_tlvs(data[11 + data[10]:])
+        if len(data) > MAX_MESSAGE:
+            return self.snac(4, 1, struct.pack(">H", TOO_LONG), request)
+        other = self.reach(name)
+        if not other:
+            return self.snac(4, 1, struct.pack(">H", NOT_ONLINE), request)
+        passed = b"".join(tlv(k, v) for k, v in parts if k not in (3, 6))  # 3 asks for a receipt, 6 to store it
+        other.snac(4, 7, cookie + struct.pack(">H", channel) + self.info() + passed)
+        if any(k == 3 for k, _ in parts):
+            self.snac(4, 0x0C, cookie + struct.pack(">H", channel) + text(name), request)
+
+    def on_04_14(self, data, request):  # "is typing"
+        head, name, event = data[:10], read_names(data[10:11 + data[10]])[0], data[11 + data[10]:]
+        if other := self.reach(name):
+            other.snac(4, 0x14, head + text(self.name) + event)
+
+    def on_04_08(self, data, request):  # warnings are not offered
+        self.snac(4, 1, struct.pack(">H", NOT_SUPPORTED), request)
+
+    # 9: privacy, for clients that do not keep it in the stored list
+
+    def on_09_02(self, data, request):
+        self.snac(9, 3, tlv(1, struct.pack(">H", MAX_ITEMS)) + tlv(2, struct.pack(">H", MAX_ITEMS)), request)
+
+    # 0x13: the stored buddy list
+
+    def on_13_02(self, data, request):
+        limits = {4: [MAX_ITEMS] * 20, 2: [254], 3: [508], 5: [0], 6: [97], 7: [200], 8: [10]}
+        self.snac(0x13, 3, b"".join(tlv(k, struct.pack(f">{len(v)}H", *v)) for k, v in limits.items()), request)
+
+    def on_13_04(self, data, request):
+        items = self.hub.items(self.name)
+        rows = b"".join(struct.pack(">H", len(n.encode("latin-1"))) + n.encode("latin-1")
+                        + struct.pack(">HHHH", g, i, kind, len(d)) + d for (g, i), (n, kind, d) in items.items())
+        self.snac(0x13, 6, struct.pack(">BH", 0, len(items)) + rows + struct.pack(">I", int(time.time())), request)
+
+    on_13_05 = on_13_04  # "only if changed": sending it always is allowed
+    on_13_07 = on_13_11 = on_13_12 = ignore  # list in use; start and end of a group of changes
+
+    def on_13_08(self, data, request):
+        self.change(data, request, "add")
+
+    def on_13_09(self, data, request):
+        self.change(data, request, "update")
+
+    def on_13_0a(self, data, request):
+        self.change(data, request, "remove")
+
+    def change(self, data: bytes, request: int, action: str):
+        items, results, i = self.hub.items(self.name), b"", 0
+        before = self.buddies()
+        shown = {n for n in before if self.reach(n)}
+        seen_by = {k for k, s in self.hub.sessions.items() if s.reach(self.name)}
+        while i < len(data):
+            size = struct.unpack_from(">H", data, i)[0]
+            name = data[i + 2:i + 2 + size].decode("latin-1")
+            group, number, kind, length = struct.unpack_from(">HHHH", data, i + 2 + size)
+            value = data[i + 10 + size:i + 10 + size + length]
+            i += 10 + size + length
+            place, exists = (group, number), (group, number) in items
+            if exists == (action == "add"):
+                results += struct.pack(">H", 3 if exists else 2)  # already there / not there
+                continue
+            if action != "remove" and (len(items) >= MAX_ITEMS and not exists or len(value) > MAX_ITEM or size > 97):
+                results += struct.pack(">H", 0x0C)  # list full
+                continue
+            if action == "remove":
+                del items[place]
+            else:
+                items[place] = [name, kind, value]
+            results += struct.pack(">H", 0)
+        self.hub.save(self.name)
+        self.snac(0x13, 0x0E, results, request)
+        if self.ready:
+            self.refresh(shown, seen_by)
+
+    def refresh(self, shown: set, seen_by: set):
+        """After a change: show new buddies, hide newly blocked ones, on both sides."""
+        now = {n for n in self.buddies() if self.reach(n)}
+        self.show_buddies(now - shown)
+        for name in (shown - now) & self.buddies():
+            self.snac(3, 0x0C, text(name) + struct.pack(">HH", 0, 0))
+        for k, other in self.hub.sessions.items():
+            if other is not self and other.ready and key(self.name) in other.buddies():
+                visible = bool(other.reach(self.name))
+                if visible != (k in seen_by):
+                    other.snac(3, 0x0B if visible else 0x0C,
+                               self.info() if visible else text(self.name) + struct.pack(">HH", 0, 0))

@@ -4,21 +4,26 @@ Screen names and passwords are managed with accounts.py. The client must first h
 
 AOL itself sends everything unencrypted. For use beyond one trusted network, give
 --cert and --key: the port then speaks TLS only, and each client connects through
-relay.py. Passwords are left out of the captures.
+relay.py. Passwords and messages are left out of the captures.
 """
 import argparse
 import json
 import os
+import select
+import socket
 import socketserver
 import ssl
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import accounts
 import fdo
+import oscar
 import p3
 import pages
+import tunnel
 import windows
 
 FLAP = 0x2A  # AOL 7.0 opens with an OSCAR-style FLAP frame: 2A, channel, seq, length
@@ -26,13 +31,22 @@ HELLO, FLAP_DATA = 1, 2  # channels. After the hello, UK builds switch to P3 and
 MAX_TRIES = 3  # wrong passwords per connection
 MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
+PACKET = b"yc"  # token around the packets of tunnel.py
+WHOLE_PACKET, GIVEN_ADDRESS, PROBLEM = 0, 3, 8  # fields of the y requests
+SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 
 class Link:
     """Protocol state for one connection. No I/O, so it can be tested directly."""
 
-    def __init__(self, record=lambda entry: None, members: accounts.Accounts = None):
+    def __init__(self, record=lambda entry: None, members: accounts.Accounts = None, hub: oscar.Hub = None,
+                 wake=lambda: None):
         self.members = members or accounts.Accounts()
+        self.hub = hub or oscar.Hub()
+        self.wake = wake  # called from any thread when flush() has something to send
+        self.tunnel = tunnel.Tunnel(self._messaging)
+        self.messages = deque()  # (session, bytes for its client, or None to close), from any thread
+        self.session = None      # marks the current messaging session in there
         self.tries = 0
         self.online = False  # what the client shows; members have a name as well
         self.buf = bytearray()
@@ -50,25 +64,59 @@ class Link:
         while len(self.buf) >= 6 and self.buf[0] == FLAP:
             end = 6 + int.from_bytes(self.buf[4:6], "big")
             if len(self.buf) < end:
-                return out
+                return out + self.flush()
             out += self._flap(self.buf[1], bytes(self.buf[6:end]))
             del self.buf[:end]
         if self.buf[:1] == bytes([FLAP]):
-            return out  # wait for the rest of the header
+            return out + self.flush()  # wait for the rest of the header
         while (item := p3.decode(self.buf)) is not None:
             if isinstance(item, bytes):
-                self.record({"dir": "rx-junk", "hex": item.hex()})
+                self.record({"dir": "rx-junk", "payload": f"{len(item)} bytes, not saved"} if self.name  # may be a message
+                            else {"dir": "rx-junk", "hex": item.hex()})
                 continue
             self.record({"dir": "rx", "type": item.name, "tx": item.tx, "rx": item.rx, "crc_ok": item.crc_ok,
                          "payload": self._loggable(item.payload)})
             out += self._reply(item)
-        return out
+        return out + self.flush()
+
+    def flush(self) -> bytes:
+        """What the messaging session has to send by now. Call only from the thread that calls feed()."""
+        while self.messages:
+            session, data = self.messages.popleft()
+            if session is not self.session:
+                continue  # left over from an earlier connection
+            if data is None:
+                self.tunnel.close()
+            else:
+                self.tunnel.write(data)
+        self.tunnel.tick()
+        return b"".join(self._data(PACKET + tunnel.field(WHOLE_PACKET, p)) for p in self.tunnel.take())
+
+    def end(self):
+        self.tunnel.drop()
+
+    def _messaging(self) -> oscar.Session:
+        """AOL has opened its messaging connection."""
+        self.session = session = object()
+
+        def queue(data):
+            self.messages.append((session, data))
+            self.wake()
+
+        self.record({"dir": "note", "type": "messaging", "payload": self.name})
+        return oscar.Session(self.hub, self.name, queue, lambda: queue(None), self.record)
 
     @staticmethod
     def _loggable(payload: bytes) -> str:
         if payload[:2] in (b"Dd", windows.SIGN_ON):  # these hold a password
             return payload[:2].decode() + " (not saved)"
+        if payload[:2] == PACKET:  # these hold messages
+            return f"yc ({len(payload)} bytes, not saved)"
         return payload.hex()
+
+    def _record_sent(self, kind: str, payload: bytes, raw: bytes):
+        self.record({"dir": "tx", "type": kind, "payload": self._loggable(payload)} if payload[:2] == PACKET
+                    else {"dir": "tx", "type": kind, "hex": raw.hex()})
 
     def _flap(self, channel: int, data: bytes) -> bytes:
         self.record({"dir": "rx", "type": f"FLAP{channel}", "payload": self._loggable(data)})
@@ -76,13 +124,13 @@ class Link:
             return self._send_flap(HELLO, data)
         if channel == FLAP_DATA:  # holds the same request a P3 DATA frame would
             self.flap = True
-            return self._token(data[:2], data[4:])
+            return self._token(data[:2], data[4:], data[2:])
         return b""
 
     def _send_flap(self, channel: int, data: bytes) -> bytes:
         raw = bytes([FLAP, channel]) + self.flap_seq.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
         self.flap_seq = (self.flap_seq + 1) & 0xFFFF
-        self.record({"dir": "tx", "type": f"FLAP{channel}", "hex": raw.hex()})
+        self._record_sent(f"FLAP{channel}", data, raw)
         return raw
 
     def _reply(self, frame: p3.Frame) -> bytes:
@@ -95,11 +143,11 @@ class Link:
             if frame.tx != p3.next_seq(self.rx):
                 return self._send(p3.NAK, b"\x02")
             self.rx = frame.tx
-            return self._send(p3.ACK) + self._token(frame.payload[:2], frame.payload[4:])
+            return self._send(p3.ACK) + self._token(frame.payload[:2], frame.payload[4:], frame.payload[2:])
         return b""  # ACK, NAK and unknown types need no answer
 
-    def _token(self, token: bytes, body: bytes) -> bytes:
-        """Answer one request. Bytes 2-3 of the payload, a stream id, are not needed yet."""
+    def _token(self, token: bytes, body: bytes, raw: bytes) -> bytes:
+        """Answer one request. ``raw`` includes the stream id, which the y requests do not have."""
         if token == b"Uz":  # closing AOL: it waits for the server to sign it off
             return self._sign_off()
         if self.name is None:
@@ -114,8 +162,29 @@ class Link:
             return self._button(body)
         if token == b"Tr":  # sent every minute or so; expects nothing
             return b""
+        if token == PACKET:
+            for kind, data in tunnel.fields(raw):
+                if kind == WHOLE_PACKET:
+                    self.tunnel.receive(data)
+            return b""
+        if token in (b"ye", b"ya"):
+            return self._adapter(token, raw)
+        if token == b"BR":  # asks for the messaging server; 0 is a ticket, not needed here
+            where = "1:%s:%d:0" % (".".join(map(str, tunnel.SERVER)), tunnel.PORT)
+            return self._stream(fdo.stream(fdo.atom(fdo.BUDDY_CONNECT, where.encode())))
         self.record({"dir": "note", "type": "not supported", "payload": token.decode("latin-1")})
         return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+
+    def _adapter(self, token: bytes, raw: bytes) -> bytes:
+        """AOL wants an address for its own network adapter, first for packets over UDP (ye).
+        Refused, it asks again for packets inside this connection (ya), encrypted along with it."""
+        if raw[:1] == bytes([PROBLEM]):
+            if token == b"ya":
+                self.record({"dir": "note", "type": "no messaging", "payload": "AOL's network adapter did not start"})
+            return b""
+        if token == b"ye":
+            return self._data(token + tunnel.field(PROBLEM, b""))
+        return self._data(token + tunnel.field(GIVEN_ADDRESS, tunnel.AOL))
 
     def _fields(self, body: bytes) -> dict:
         """The last value of each atom kind, plus every form field under "text"."""
@@ -139,6 +208,8 @@ class Link:
             self.name = self.members.check(name, password)
             self.record({"dir": "note", "type": "sign-on" if self.name else "refused", "payload": name[:16]})
             if self.name:
+                out += self._stream(fdo.stream(fdo.atom(fdo.SCREEN_NAME, self.name.encode("latin-1", "replace")),
+                                               fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
                 return out + self._stream(windows.close("signon")) + self._open("welcome")
             self.tries += 1
             if self.tries >= MAX_TRIES:
@@ -148,6 +219,7 @@ class Link:
         return out + self._stream(windows.close("signon")) + self._stream(form)
 
     def _sign_off(self) -> bytes:
+        self.tunnel.drop()
         self.name = None
         return self._data(b"XS\0")
 
@@ -182,7 +254,7 @@ class Link:
     def _send(self, kind: int, payload: bytes = b"") -> bytes:
         frame = p3.Frame(self.tx, self.rx, kind, payload, no_crc=self.no_crc)
         raw = p3.encode(frame)
-        self.record({"dir": "tx", "type": frame.name, "hex": raw.hex()})
+        self._record_sent(frame.name, payload, raw)
         return raw
 
 
@@ -204,14 +276,45 @@ class Handler(socketserver.BaseRequestHandler):
                 log.flush()
                 print(entry["dir"], entry.get("type", ""), entry.get("payload", entry.get("hex", ""))[:64], flush=True)
 
-            link = Link(record, self.server.members)
+            self.bell, ring = socket.socketpair()
+            ring.setblocking(False)
+
+            def wake():
+                try:
+                    ring.send(b"!")
+                except OSError:
+                    pass  # it has not heard the earlier rings yet, or is closing
+
+            link = Link(record, self.server.members, self.server.hub, wake)
             try:
-                while data := self.request.recv(4096):
-                    if reply := link.feed(data):
-                        self.request.sendall(reply)
+                self.serve(link)
             except OSError as error:
                 print(f"connection lost: {error}", flush=True)
+            finally:
+                link.end()
+                self.bell.close()
+                ring.close()
         print("disconnected", flush=True)
+
+    def serve(self, link: Link):
+        while True:
+            more = self.server.tls and self.request.pending()
+            wait = 0 if more else 1 if link.tunnel.waiting else None
+            ready = select.select([self.request, self.bell], [], [], wait)[0]
+            if self.bell in ready:
+                self.bell.recv(4096)
+            reply = b""
+            if more or self.request in ready:
+                self.request.settimeout(0.2)  # with TLS, "ready" may be only part of a message
+                try:
+                    if not (data := self.request.recv(4096)):
+                        return
+                    reply = link.feed(data)
+                except TimeoutError:
+                    pass
+            if reply := reply + link.flush():
+                self.request.settimeout(SEND_WAIT)
+                self.request.sendall(reply)
 
     def finish(self):
         self.request.close()  # the TLS socket is a new object the base class does not know
@@ -221,11 +324,13 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # restart at once; on Windows this would let two servers share a port
 
-    def __init__(self, address, captures: Path, tls: ssl.SSLContext = None, members: accounts.Accounts = None):
+    def __init__(self, address, captures: Path, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
+                 hub: oscar.Hub = None):
         captures.mkdir(parents=True, exist_ok=True)
         self.captures = captures
         self.tls = tls
         self.members = members or accounts.Accounts()
+        self.hub = hub or oscar.Hub()
         super().__init__(address, Handler)
 
     def handle_error(self, request, client_address):
@@ -245,6 +350,8 @@ def main():
     parser.add_argument("--port", type=int, default=5190)
     parser.add_argument("--captures", type=Path, default=Path(__file__).with_name("captures"))
     parser.add_argument("--accounts", type=Path, default=accounts.FILE, help="accounts file (see accounts.py)")
+    parser.add_argument("--buddies", type=Path, default=Path(__file__).with_name("buddies"),
+                        help="folder for members' buddy lists")
     parser.add_argument("--cert", type=Path, help="certificate file: accept only encrypted connections")
     parser.add_argument("--key", type=Path, help="private key that goes with --cert")
     args = parser.parse_args()
@@ -254,7 +361,7 @@ def main():
     members = accounts.Accounts(args.accounts)
     if not members.load():
         print("no accounts yet, so nobody can sign on: python accounts.py add NAME", flush=True)
-    with Server((args.host, args.port), args.captures, tls, members) as server:
+    with Server((args.host, args.port), args.captures, tls, members, oscar.Hub(args.buddies)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
         try:
             server.serve_forever()

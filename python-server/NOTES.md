@@ -6,12 +6,15 @@ Tests: `python -m unittest`
 ## State
 Tested with real AOL 7.0 clients (UK rev. 4114.540 and US rev. 4114.566) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
-through the relay. Mail, chat, instant messages and the web do not work.
+through the relay. **Instant messages and the buddy list work** between the two builds.
+Mail, chat rooms and the web do not work.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
-- `p3.py`: packet framing. `fdo.py`: atom streams (plain form only).
+- `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
+- `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
+- `tunnel.py`: the private network inside the connection that messaging uses.
 - `server.py`: the server.
 
 Two framings, chosen by the client after the FLAP hello:
@@ -35,6 +38,31 @@ What happens on the wire:
 8. Closing AOL: `Uz`; it hangs unless the server sends `XS` + 00.
 9. `Tr` (`...a446`) comes about every 90 s; meaning unknown, needs no reply.
 
+## Instant messages
+AOL 7.0 contains a copy of AIM (`Coolapi.dll`, `chat.tol`) that speaks OSCAR on a
+connection of its own. It starts only after this exchange:
+1. Server: `async_set_screen_name` (13,37), or AOL shows people as "New User". Then
+   `async_online` (13,4) with data `01`; empty means "without internet" and stops here.
+2. Client: `ye`, asking for a network where packets travel over UDP. Requests are fields
+   of type, length, value, without a stream id. A length of 128 or more takes two bytes
+   with the top bit set (`80 9e` is 158). Server: `ye 08 00`, refused.
+3. Client: `ya`, the same with packets inside this connection. Server: field 03, an
+   address for AOL's own network adapter. From then on `yc`
+   with an IP packet in field 00 goes both ways.
+4. Client: `BR`. Server: `buddy_connect_string` (73,1), `1:host:port:ticket`. Protocol 73
+   needs the prefix byte (`F0 09 01`); without it AOL ignores the reply and repeats `BR`
+   every minute.
+5. Client connects to that host. It is inside the adapter's network, so the packets come
+   to us and `tunnel.py` answers them. OSCAR starts with the server's hello.
+
+Do not give the adapter the PC's own address. AOL then connects directly and it works,
+but at sign-off Windows 98 loses its route to that address, and messages skip the relay's
+encryption.
+
+OSCAR details that matter to AOL: user class 04 (with 10, it asks whether to accept a
+message from "the Internet user"), and the full set of limits in the list-rights reply
+(before that AOL reported a full buddy list).
+
 ## The security handshake
 The client sends `Wh` and waits for a reply we cannot produce. In `tool\sec.cct` a
 flag at file offset 0x236D4 (address 0x6C8236D4) decides whether this runs. At 0 the
@@ -47,8 +75,9 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 
 ## Next
 - Save the screen name in AOL's own list, so it can be picked at sign-on.
-- Instant messages: `Coolapi.dll` names BOS, OSCAR's main server, so 7.0 may be able
-  to use an OSCAR server directly. Untested.
+- US build: People > Buddy List asks for a form (`f1`) we do not have, so a closed list
+  comes back only at the next sign-on.
+- Buddy Chat, buddy icons, file transfer and warnings are not supported.
 - If the server stops mid-session AOL does not notice, and must be ended by hand.
 - Toolbar buttons: unsupported requests only clear the hourglass (unit-tested, not
   yet tried in AOL).
