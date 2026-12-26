@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import fdo
+import names
 import oscar
 import p3
 import pages
@@ -143,7 +144,7 @@ class LinkTests(unittest.TestCase):
         self.assertIn(b"Password:", out[-1])
         first += len(out)
         fields = fdo.stream(fdo.atom(fdo.DE_DATA, b"Tester"), fdo.atom(fdo.DE_DATA, b"right1"))
-        self.assertIn(b"Welcome, Tester", replies(link.feed(request(windows.SIGN_ON + b"\0\1" + fields)))[-1])
+        self.assertIn(b"Welcome, Tester", replies(link.feed(request(windows.SIGN_ON + b"\0\1" + fields)))[-2])
         self.assertNotIn(b"right1".hex(), str(log))
 
     def test_password_is_not_recorded(self):
@@ -184,12 +185,72 @@ class LinkTests(unittest.TestCase):
             replies = [f.payload for f in frames(signed_on().feed(client(17, p3.DATA, payload)))[1:]]
             self.assertEqual(replies, [expected] if expected else [])
 
+    def offered(self, *entries):
+        """Sign on, let AOL answer with these entries of its list, and return the list it is told to save."""
+        link, asked = Link(members=OneMember()), []
+        out = link.feed(sign_on("Tester", "right1"))
+        for tx in range(17, 40):
+            last = frames(out)[-1].payload[2:]
+            atoms = dict(fdo.decode(last))
+            if names.APPEND in atoms:
+                parts = [data for kind, data in fdo.decode(last) if kind == names.APPEND]
+                self.assertEqual(parts[0][0], len(parts) - 1)
+                self.assertEqual({len(part) for part in parts[1:]}, {names.SIZE})
+                return [part.split(b"\0")[0].decode().strip() for part in parts[1:]]
+            if atoms.get(names.BUFFER_TOKEN) != names.ANSWER:
+                return None
+            place = divmod(int.from_bytes(atoms[names.OFFSET], "big") - 1, names.SIZE)
+            self.assertEqual(place, (len(asked), 0))
+            asked.append(place)
+            text = fdo.stream(fdo.atom(fdo.DE_DATA, entries[place[0]].encode()))
+            out = link.feed(client(tx, p3.DATA, names.ANSWER + b"\0\0" + text))
+
+    def test_name_is_added_to_the_list_in_aol(self):
+        always = ["New User", "Guest", "New Local#"]
+        self.assertEqual(self.offered("New User  "), ["Tester", *always])
+        self.assertEqual(self.offered("Someone", "SixteenLetters16", "New User  "),
+                         ["Someone", "SixteenLetters16", "Tester", *always])
+        self.assertIsNone(self.offered("Someone", "tes ter   ", "New User  "))  # already there
+        self.assertIsNone(self.offered(*(f"Name{n}" for n in range(names.MOST))))  # full
+        self.assertIsNone(self.offered(""))  # not understood: leave the list alone
+
+    def test_saved_list_matches_what_aol_writes_itself(self):
+        parts = [data for kind, data in fdo.decode(names.save([])) if kind == names.APPEND]
+        self.assertEqual(parts, [b"\3", b"New User  \x005555555555\0", b"Guest     \x007777777777\0",
+                                 b"New Local#\x005555555550\0"])
+
+    def test_name_answers_nobody_asked_for_change_nothing(self):
+        answer = names.ANSWER + b"\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"New User"))
+        link = signed_on()
+        self.assertEqual(len(frames(link.feed(client(17, p3.DATA, answer)))), 2)
+        self.assertEqual(len(frames(link.feed(client(18, p3.DATA, answer)))), 1)  # only the ACK
+
+    def click(self, form, response_id=b"\0\0\0\6"):
+        atoms = [fdo.atom(windows.RESPONSE_ID, response_id)] if response_id else []
+        request = fdo.stream(*atoms, fdo.atom(fdo.DE_DATA, b"\0" + bytes.fromhex(form)))
+        return [f.payload for f in frames(signed_on().feed(client(17, p3.DATA, b"f1\0\0" + request)))[1:]]
+
+    def test_toolbar_buttons(self):
+        help_page = pages.load("help", "Tester")[1].encode()
+        self.assertIn(help_page, self.click("2c9310")[-1])
+        chat = self.click("2c931c")[-1]
+        self.assertIn(b'"Chat" is not available on this server.', chat)
+        self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), chat)
+        self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
+        idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
+        self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
+
+    def test_us_buddy_buttons_use_what_aol_has(self):
+        for form, action in (("2c9322", 7), ("2ceeae", 16)):
+            self.assertEqual(self.click(form), [b"aT" + fdo.stream(fdo.atom((73, 0), bytes([action])),
+                                                                   fdo.atom(fdo.WAIT_OFF))])
+
     def test_form_signs_on_only_with_the_right_password(self):
         link = Link(members=OneMember())
         link.feed(sign_on("New User", ""))
         self.assertIn(b"do not match", frames(link.feed(form(17, "Tester", "wrong1")))[-1].payload)
         self.assertIsNone(link.name)
-        self.assertIn(b"Welcome, Tester", frames(link.feed(form(18, "Tester", "right1")))[-1].payload)
+        self.assertIn(b"Welcome, Tester", frames(link.feed(form(18, "Tester", "right1")))[-2].payload)
 
     def test_no_pages_without_an_account(self):
         link = Link(members=OneMember())

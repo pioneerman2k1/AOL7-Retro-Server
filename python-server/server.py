@@ -20,6 +20,7 @@ from pathlib import Path
 
 import accounts
 import fdo
+import names
 import oscar
 import p3
 import pages
@@ -57,6 +58,7 @@ class Link:
         self.no_crc = False
         self.stream_id = 0
         self.name = None  # screen name, once signed on
+        self.saved = None  # names read so far from AOL's own list, while asking for them
 
     def feed(self, data: bytes) -> bytes:
         self.buf += data
@@ -160,6 +162,10 @@ class Link:
             return self._keyword(body)
         if token == windows.OPEN_PAGE:
             return self._button(body)
+        if token == b"f1":
+            return self._form(body)
+        if token == names.ANSWER:
+            return self._saved_name(raw)
         if token == b"Tr":  # sent every minute or so; expects nothing
             return b""
         if token == PACKET:
@@ -210,7 +216,8 @@ class Link:
             if self.name:
                 out += self._stream(fdo.stream(fdo.atom(fdo.SCREEN_NAME, self.name.encode("latin-1", "replace")),
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
-                return out + self._stream(windows.close("signon")) + self._open("welcome")
+                self.saved = []
+                return out + self._stream(windows.close("signon")) + self._open("welcome") + self._stream(names.ask(0))
             self.tries += 1
             if self.tries >= MAX_TRIES:
                 return out + self._sign_off()
@@ -226,6 +233,36 @@ class Link:
     def _keyword(self, body: bytes) -> bytes:
         fields = self._fields(body)
         return self._open((fields["text"] or [""])[0], fields.get(windows.RESPONSE_ID, b""))
+
+    def _form(self, body: bytes) -> bytes:
+        """AOL asks for a window it does not have itself, by number. Only requests from a
+        click carry a response id; the others are made in the background."""
+        fields = self._fields(body)
+        form = fields.get(fdo.DE_DATA, b"")[-3:].hex()
+        self.record({"dir": "note", "type": "form", "payload": form})
+        if form in pages.BUDDY_FORMS:
+            return self._stream(fdo.stream(fdo.atom(fdo.BUDDY_ACTION, bytes([pages.BUDDY_FORMS[form]])),
+                                           fdo.atom(fdo.WAIT_OFF)))
+        response_id = fields.get(windows.RESPONSE_ID, b"")
+        if not response_id:
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        return b"".join(self._stream(s) for s in pages.open_form(form, self.name, response_id))
+
+    def _saved_name(self, raw: bytes) -> bytes:
+        """The next entry of AOL's list of screen names. Once all are known, add this member."""
+        if self.saved is None:
+            return b""
+        name = (self._fields(raw[2:])["text"] or [""])[0]
+        if name and name not in names.AFTER:
+            self.saved.append(name)
+            if len(self.saved) < names.MOST:
+                return self._stream(names.ask(len(self.saved)))
+        known, self.saved = self.saved, None
+        same = {"".join(n.lower().split()) for n in known}
+        if not name or len(known) >= names.MOST or "".join(self.name.lower().split()) in same:
+            return b""  # unreadable, full, or already there
+        self.record({"dir": "note", "type": "name saved", "payload": self.name})
+        return self._stream(names.save([*known, self.name]))
 
     def _button(self, body: bytes) -> bytes:
         fields = self._fields(body)

@@ -24,7 +24,7 @@ Download this repository and open a terminal in its `python-server` folder.
 
     python accounts.py add "<screen name>"
 
-It asks for a password (6 to 32 characters). Repeat for each person. People cannot
+It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. People cannot
 sign up by themselves. `python accounts.py list` shows the names; `password` and
 `remove` change or delete one.
 
@@ -82,7 +82,9 @@ item in the Help menu shows the revision.
 
 1. In AOL, choose **Existing Member** as the screen name and **ISP/LAN Connection** as
    the location, then **Sign On**.
-2. Enter the screen name and password from step 2.
+2. Enter the screen name and password from step 2. From the next sign-on, the name is in
+   AOL's own list with a password box below it. AOL may offer to store the password on
+   that PC; Cancel skips it.
 
 The Welcome window opens. Press Ctrl+K and type `help` for the list of pages.
 

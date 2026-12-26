@@ -32,7 +32,7 @@ class AccountTests(unittest.TestCase):
         for name in ("ab", "1abc", "New User", "guest", "a" * 17, "a/b/c", "RetroFan"):
             with self.assertRaises(ValueError, msg=name):
                 self.members.set(name, "long enough", new=True)
-        for password in ("short", "x" * 33, " padded pw", "caf\u00e9 noir"):
+        for password in ("short", "x" * 17, " padded pw", "caf\u00e9 noir"):
             with self.assertRaises(ValueError, msg=password):
                 self.members.set("Another", password, new=True)
 

@@ -14,6 +14,7 @@ DE_DATA = (3, 1)             # de_data: contents of a form field
 ASYNC_ONLINE = (13, 4)       # async_online: the client is now signed on
 PREFIX = 0b11100000
 SCREEN_NAME = (13, 37)       # async_set_screen_name: the name the client shows as its own
+BUDDY_ACTION = (73, 0)       # what the Buddy List's own buttons run
 BUDDY_CONNECT = (73, 1)      # buddy_connect_string: where the messaging server is
 
 

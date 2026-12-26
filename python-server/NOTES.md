@@ -6,12 +6,14 @@ Tests: `python -m unittest`
 ## State
 Tested with real AOL 7.0 clients (UK rev. 4114.540 and US rev. 4114.566) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
-through the relay. **Instant messages and the buddy list work** between the two builds.
+through the relay. Screen names are saved in AOL's own list, and toolbar buttons open a page or
+say the part is not available. **Instant messages and the buddy list work** between the two builds.
 Mail, chat rooms and the web do not work.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption.
+- `names.py`: the list of screen names AOL offers at sign-on.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `tunnel.py`: the private network inside the connection that messaging uses.
@@ -36,8 +38,20 @@ What happens on the wire:
 5. Server: `aT` stream with async_online and uni_wait_off. Client is online.
 6. Windows are `aT` streams; over 900 bytes they go as `at` + 4-byte id pieces.
 7. Keyword: `Kk`, word in de_data. Our buttons: `zA`, page number as 4-byte de_data.
+   AOL's own buttons and menus: `f1`, form number as 4-byte de_data (`FORMS` in `pages.py`).
+   With a response id (1,7) it was a click and the window must echo it; without one AOL
+   asks in the background and wants no window. `K1` means the window is already open.
 8. Closing AOL: `Uz`; it hangs unless the server sends `XS` + 00.
 9. `Tr` (`...a446`) comes about every 90 s; meaning unknown, needs no reply.
+
+## Screen names in AOL's list
+The list is record `14000010` of AOL's database: a count byte, then 22 bytes per name. Names
+up to 10 characters are padded with spaces and followed by a phone number. "New User",
+"Guest" and "New Local#" come last; AOL allows seven members before them. AOL's own stored
+scripts show how to use it: protocol 5 reads and writes records, and (0,10) runs an atom on
+the text just read. After sign-on the server has AOL send each name (token `zN`, ours) until
+"New User", then writes the list back with the member added. The list shows it at sign-off.
+AOL's password box there holds 16 characters, hence the limit in `accounts.py`.
 
 ## Instant messages
 AOL 7.0 contains a copy of AIM (`Coolapi.dll`, `chat.tol`) that speaks OSCAR on a
@@ -64,6 +78,9 @@ OSCAR details that matter to AOL: user class 04 (with 10, it asks whether to acc
 message from "the Internet user"), and the full set of limits in the list-rights reply
 (before that AOL reported a full buddy list).
 
+The US build asks the server for its Buddy List (menu) and IM window (button). Atom (73,0),
+which AOL's own buttons use, opens them: 07 the list, 10 (hex) a new message.
+
 ## Dial-up sounds
 AOL follows a script, `csl\tcp.csl` (plain text), to connect over a network. The setup
 program can replace it with one that shows the dialing steps (`PICTURE`, `MSG`, `WAIT`)
@@ -89,13 +106,10 @@ replacing the AOL certificates stored (scrambled) in sec.cct and rebuilding its 
 handshake, to end up with ciphers from around 2000. Not worth it.
 
 ## Next
-- Save the screen name in AOL's own list, so it can be picked at sign-on.
-- US build: People > Buddy List asks for a form (`f1`) we do not have, so a closed list
-  comes back only at the next sign-on.
 - Buddy Chat, buddy icons, file transfer and warnings are not supported.
 - If the server stops mid-session AOL does not notice, and must be ended by hand.
-- Toolbar buttons: unsupported requests only clear the hourglass (unit-tested, not
-  yet tried in AOL).
+- Read and Write open AOL's own mail windows, but there is no mail behind them.
+- Menu entries not listed in `FORMS` get a window without a proper title.
 
 ## Relation to the aol_server scripts
 This server was written separately. It uses the frame layout documented for AOL 3.0/4.0
