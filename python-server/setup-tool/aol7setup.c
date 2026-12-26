@@ -2,7 +2,8 @@
  *
  * It does what SETUP.md describes by hand: turns off the security handshake (one byte
  * in tool\sec.cct, see patch_client.py) and points AmericaOnline.aol.com at the server
- * in the hosts file. Undo reverses both.
+ * in the hosts file. It can also add the sounds of dialing in (dialup.c). Undo reverses
+ * everything.
  *
  * Runs on Windows 98 and later: only old Windows calls, and no C library. See build.bat.
  */
@@ -242,6 +243,8 @@ API const char *change_hosts(const char *path, const char *address) {
     return problem;
 }
 
+#include "dialup.c"
+
 /* ---- the window ---- */
 #ifndef TEST
 
@@ -347,9 +350,21 @@ static void say(HWND window, const char *text) {
     UpdateWindow(window);
 }
 
+/* Shows whether the AOL in the chosen folder has the sounds. */
+static void show_sounds(HWND window, const char *folder) {
+    CheckDlgButton(window, ID_SOUNDS, has_sounds(folder) ? BST_CHECKED : BST_UNCHECKED);
+}
+
+/* Adds or removes the sounds as the checkbox says. */
+static const char *run_sounds(HWND window, const char *folder, BOOL undo) {
+    HRSRC sound = FindResource(NULL, MAKEINTRESOURCE(ID_SOUND), RT_RCDATA);
+    if (undo || IsDlgButtonChecked(window, ID_SOUNDS) != BST_CHECKED) return set_sounds(folder, NULL, 0);
+    return set_sounds(folder, LockResource(LoadResource(NULL, sound)), SizeofResource(NULL, sound));
+}
+
 static void run(HWND window, BOOL undo) {
     char folder[MAX_PATH], text[64], address[16], hosts[MAX_PATH], message[900];
-    const char *problem;
+    const char *problem, *silent;
     BOOL known = FALSE;
     GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
     GetDlgItemText(window, ID_SERVER, text, sizeof text);
@@ -369,21 +384,28 @@ static void run(HWND window, BOOL undo) {
         say(window, message);
         return;
     }
+    silent = run_sounds(window, folder, undo);
+    show_sounds(window, folder);
     if (undo) {
-        say(window, "Undone. AOL is as it was before.");
+        wsprintf(message, silent ? "Undone, except for the dial-up sounds. %s" : "Undone. AOL is as it was before.", silent);
+        say(window, message);
         return;
     }
     say(window, "AOL is ready. Checking whether the server answers...");
-    wsprintf(message, "AOL is ready, %s\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.%s",
+    wsprintf(message, "AOL is ready, %s\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.%s%s%s",
              answers(address) ? "and the server answers." : "but the server does not answer right now. Check the address, and that the server is running.",
+             silent ? "\r\n\r\nThe dial-up sounds were not changed. " : "", silent ? silent : "",
              known ? "" : "\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works.");
     say(window, message);
 }
 
 static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPARAM unused) {
     HCURSOR before;
+    char folder[MAX_PATH];
     if (event == WM_INITDIALOG) {
         find_aol(GetDlgItem(window, ID_FOLDER));
+        GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
+        show_sounds(window, folder);
         read_server_txt(window);
         say(window, SendDlgItemMessage(window, ID_FOLDER, CB_GETCOUNT, 0, 0) > 0
             ? GetWindowTextLength(GetDlgItem(window, ID_SERVER)) ? "Close AOL, then click Set up."
@@ -393,8 +415,16 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
     }
     if (event != WM_COMMAND) return FALSE;
     switch (LOWORD(detail)) {
+    case ID_FOLDER: /* another AOL was picked from the list */
+        if (HIWORD(detail) != CBN_SELCHANGE) return FALSE;
+        folder[0] = 0;
+        SendDlgItemMessage(window, ID_FOLDER, CB_GETLBTEXT, SendDlgItemMessage(window, ID_FOLDER, CB_GETCURSEL, 0, 0), (LPARAM)folder);
+        show_sounds(window, folder);
+        return TRUE;
     case ID_BROWSE:
         browse(window);
+        GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
+        show_sounds(window, folder);
         return TRUE;
     case ID_SETUP:
     case ID_UNDO:

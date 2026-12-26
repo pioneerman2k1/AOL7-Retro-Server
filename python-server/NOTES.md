@@ -64,6 +64,20 @@ OSCAR details that matter to AOL: user class 04 (with 10, it asks whether to acc
 message from "the Internet user"), and the full set of limits in the list-rights reply
 (before that AOL reported a full buddy list).
 
+## Dial-up sounds
+AOL follows a script, `csl\tcp.csl` (plain text), to connect over a network. The setup
+program can replace it with one that shows the dialing steps (`PICTURE`, `MSG`, `WAIT`)
+before connecting. Scripts cannot play sounds, so it also adds a small section to
+`tool\csl.cct`, which runs them; `setup-tool/dialup.c` explains how. Both files are the
+same in every build seen, apart from dates. `dialsound.py` computes the sound, so there
+is no recording to license.
+Tried on 4114.540 (UK) and 4114.566 (US) in Windows 98: steps, sound, cancel and undo. The
+US build of December 2001 was only checked file by file.
+
+AOL can also really dial: with a pretend modem on the serial port, `csl\aolnet.csl` waits
+for `UQKT1` and `login`, answers `aol`, waits for `Connected`, and then sends the same
+frames as over TCP. Tried once with the UK build; it is not part of this project.
+
 ## The security handshake
 The client sends `Wh` and waits for a reply we cannot produce. In `tool\sec.cct` a
 flag at file offset 0x236D4 (address 0x6C8236D4) decides whether this runs. At 0 the

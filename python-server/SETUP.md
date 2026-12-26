@@ -42,17 +42,21 @@ handshake turned off (one byte in one of its files), and your server's address i
 AOL's. A small program does both, on the old computer itself.
 
 **Get the program.** Run `setup-tool\build.bat` on a Windows PC with
-[LLVM](https://llvm.org) and Visual Studio's C++ tools. It makes `aol7setup.exe`, a single
+[LLVM](https://llvm.org), Python and Visual Studio's C++ tools. It makes `aol7setup.exe`, a single
 small file that also runs on Windows 98. To save people typing, put a text file named
 `server.txt` with only your server's address in it next to the program.
 
 **Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
 
 1. It finds AOL by itself. If not, click **Browse**.
-2. Type `<server address>` and click **Set up**.
-3. It says whether your server answers.
+2. Type `<server address>`. Tick **Dial-up modem sounds** if you want them: AOL then acts
+   out a phone call, with sound, each time it signs on. No modem or phone line is used.
+3. Click **Set up**.
+4. It says whether your server answers.
 
-**Undo** puts AOL's file back exactly and removes the address. The `hosts` file as it was
+To add or remove the sounds later, run it again with the box ticked or empty.
+
+**Undo** puts AOL's files back exactly and removes the address and the sounds. The `hosts` file as it was
 the first time is kept as `hosts.old`.
 
 AOL 7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. If the

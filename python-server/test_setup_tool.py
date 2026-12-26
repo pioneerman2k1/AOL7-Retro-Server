@@ -4,6 +4,7 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -27,7 +28,7 @@ class SetupToolTests(unittest.TestCase):
                         "-luser32", "-lshell32", "-ladvapi32", "-lwsock32"], check=True, capture_output=True)
         cls.tool = ctypes.CDLL(str(library))
         cls.tool.crc32.restype = ctypes.c_uint32
-        cls.tool.patch_client.restype = cls.tool.change_hosts.restype = ctypes.c_char_p
+        cls.tool.patch_client.restype = cls.tool.change_hosts.restype = cls.tool.set_sounds.restype = ctypes.c_char_p
 
     @classmethod
     def tearDownClass(cls):
@@ -136,6 +137,73 @@ class SetupToolTests(unittest.TestCase):
 
     def test_undo_without_hosts_file(self):
         self.assertIsNone(self.change(None, None))
+
+    def script_runner(self, size=0x8040):
+        """A stand-in for AOL's csl.cct: the same layout, random contents, and its fingerprint set as known."""
+        data = bytearray(random.Random(1).randbytes(0x6000).ljust(size, b"\1"))
+        data[0xE0:0x400] = bytes(0x320)
+        for at, value in ((0x3C, 0xE0), (0xE0, 0x4550), (0xE6, 5), (0x130, 0xA000), (0x160, 0x40FC), (0x164, 0x78),
+                          (0x1210, 0x6AD01166), (0x50F4, 0x6AD024A0)):
+            struct.pack_into("<I", data, at, value)
+        for name, start, end in (("csl_code_crc", 0x1000, 0x4000), ("csl_data_crc", 0x5000, 0x6000)):
+            ctypes.c_uint32.in_dll(self.tool, name).value = zlib.crc32(data[start:end])
+        return bytes(data)
+
+    def sounds(self, wav=b"sound"):
+        return self.tool.set_sounds(os.fsencode(self.aol), wav, len(wav or b""))
+
+    def install(self, runner, script=None):
+        (self.aol / "csl").mkdir(exist_ok=True)
+        source = (TOOL / "dialup.c").read_text()
+        lines = re.search(r"SCRIPT\[\] =(.*?);", source, re.S)[1]
+        self.script = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', lines)).encode().decode("unicode_escape").encode()
+        self.files = [self.aol / "tool" / "csl.cct", self.aol / "csl" / "tcp.csl"]
+        self.files[0].write_bytes(runner)
+        self.files[1].write_bytes(self.script if script is None else script)
+
+    def contents(self):
+        return {str(p.relative_to(self.aol)): p.read_bytes() for p in self.aol.rglob("*") if p.is_file()}
+
+    def test_sounds_and_undo(self):
+        for size in (0x8000, 0x803D, 0x8040, 0x9000):
+            with self.subTest(size):
+                self.install(self.script_runner(size))
+                before = self.contents()
+                self.assertFalse(self.tool.has_sounds(os.fsencode(self.aol)))
+                self.assertIsNone(self.sounds(None))  # nothing to undo
+                self.assertEqual(self.contents(), before)
+                self.assertIsNone(self.sounds())
+                self.assertTrue(self.tool.has_sounds(os.fsencode(self.aol)))
+                after = self.contents()
+                self.assertEqual(after["dialup.wav"], b"sound")
+                self.assertIn(b'TITLE "%s\\dialup.wav"' % os.fsencode(self.aol), after["csl\\tcp.csl"])
+                self.assertEqual(len(after["tool\\csl.cct"]), 0xA000)
+                self.assertIsNone(self.sounds())  # again changes nothing more
+                self.assertEqual(self.contents(), after)
+                self.assertIsNone(self.sounds(None))
+                self.assertEqual(self.contents(), before)
+
+    def test_sounds_refuse_unknown_files(self):
+        runner = self.script_runner()
+        changed = bytearray(runner)
+        changed[0x2000] ^= 1
+        for contents in ((bytes(changed), None), (runner, b"SUCCESS\r\n"), (b"", None), (runner[:0x7000], None), (runner + bytes(0x2000), None)):
+            self.install(*contents)
+            before = self.contents()
+            self.assertIn(b"different", self.sounds())
+            self.assertIsNone(self.sounds(None))
+            self.assertEqual(self.contents(), before)
+        self.files[0].unlink()
+        self.assertIn(b"not found", self.sounds())
+        self.assertIsNone(self.sounds(None))
+
+    def test_sounds_while_aol_is_open(self):
+        self.install(self.script_runner())
+        before = self.contents()
+        for busy in self.files:
+            with open(busy, "rb"):
+                self.assertIn(b"Close AOL", self.sounds())
+            self.assertEqual(self.contents(), before)
 
 
 if __name__ == "__main__":
