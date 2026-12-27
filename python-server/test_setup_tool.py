@@ -1,4 +1,4 @@
-"""Tests the parts of setup-tool/aol7setup.c that change files. Needs Windows and LLVM."""
+"""Tests the parts of setup-tool/aol7patch.c that change files. Needs Windows and LLVM."""
 import ctypes
 import os
 import random
@@ -24,7 +24,7 @@ class SetupToolTests(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = Path(tempfile.mkdtemp())
         library = cls.folder / "tool.dll"
-        subprocess.run([CLANG, "-shared", "-DTEST", "-Wno-deprecated-declarations", "-o", library, TOOL / "aol7setup.c",
+        subprocess.run([CLANG, "-shared", "-DTEST", "-Wno-deprecated-declarations", "-o", library, TOOL / "aol7patch.c",
                         "-luser32", "-lshell32", "-ladvapi32", "-lwsock32", "-lole32"], check=True, capture_output=True)
         cls.tool = ctypes.CDLL(str(library))
         cls.tool.crc32.restype = ctypes.c_uint32
@@ -81,7 +81,7 @@ class SetupToolTests(unittest.TestCase):
 
     def test_tested_builds_are_listed(self):
         self.assertEqual(self.tool.crc32(b"123456789", 9), zlib.crc32(b"123456789"))
-        self.assertEqual(len(re.findall(r"#define CRC_", (TOOL / "aol7setup.h").read_text())), len(patch_client.TESTED))
+        self.assertEqual(len(re.findall(r"#define CRC_", (TOOL / "aol7patch.h").read_text())), len(patch_client.TESTED))
 
     def test_addresses(self):
         def read(text):

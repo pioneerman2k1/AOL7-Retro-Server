@@ -55,7 +55,7 @@ static const char SCRIPT[] =
     "#\r\n#  TCP.CSL: connect to the service via TCP.\r\n# \r\n\r\n"
     "TITLE       \"Direct TCP/IP Connection\"\r\nHARDWARE    \"TCPIP\"\r\n\r\n"
     "   EXTERN FUDGEDNS\r\n   EXTERN CONNECT AmericaOnline.aol.com 5190\r\n   SUCCESS\r\n\r\n\r\n";
-#define DIAL_MARK "# Dial-up sounds, added by aol7setup.\r\n"
+#define DIAL_MARK "# Dial-up sounds, added by aol7patch.\r\n"
 /* WAIT is in seconds; the sound takes 17.5. 8450 and 8455 are AOL's own texts. */
 static const char DIAL_SCRIPT[] =
     DIAL_MARK

@@ -41,12 +41,12 @@ AOL 7.0 only trusts AOL's own servers, so it needs two small changes: its securi
 handshake turned off (one byte in one of its files), and your server's address in place of
 AOL's. A small program does both, on the old computer itself.
 
-**Get the program.** Run `setup-tool\build.bat` on a Windows PC with
-[LLVM](https://llvm.org), Python, git and Visual Studio's C++ tools. The first time it fetches the encryption
-libraries. It makes `aol7setup.exe`, a single
-small file that also runs on Windows 98. If you give it to others, add `licenses.txt`. To save people typing, put a text file named
-`server.txt` with only your server's address in it next to the program (or several, one per
-line, first choice first).
+**Get the program.** It is `setup-tool/aol7patch.exe`, a single small file that also runs on Windows 98. If you
+give it to others, add `licenses.txt`. To save people typing, put a text file named `server.txt` with only your
+server's address in it next to the program (or several, one per line, first choice first).
+
+To build it yourself instead, run `setup-tool\build.bat` on a Windows PC with [LLVM](https://llvm.org), Python, git and
+Visual Studio's C++ tools. The first time it fetches the encryption libraries.
 
 **Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
 
@@ -164,11 +164,11 @@ Start the server with it:
 
     python server.py --host <server address> --port 5191 --cert server.crt --key server.key
 
-**For each person,** put `server.crt` in the same folder as `aol7setup.exe`. With several servers,
+**For each person,** put `server.crt` in the same folder as `aol7patch.exe`. With several servers,
 name each certificate after its server: `<server address>.crt`. **Never share `server.key`.** Give out the
 certificate in a way you trust: it is how AOL's computer recognizes your server, and it accepts no other.
 
-**On the old computer,** close AOL, run `aol7setup.exe` and click **Set up**. It says "Encrypted" when the
+**On the old computer,** close AOL, run `aol7patch.exe` and click **Set up**. It says "Encrypted" when the
 certificate was used. From then on always start AOL with **Start AOL** on the desktop: it does the
 encryption, and ends when AOL is closed.
 

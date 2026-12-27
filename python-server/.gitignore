@@ -5,6 +5,7 @@ __pycache__/
 accounts.json*
 buddies/
 setup-tool/*.exe
+!setup-tool/aol7patch.exe
 setup-tool/*.res
 mail.db*
 favorites.json

@@ -1,4 +1,4 @@
-aol7setup.exe contains parts of these projects. Their licenses ask that this text goes with it.
+aol7patch.exe contains parts of these projects. Their licenses ask that this text goes with it.
 
 ==== picotls (https://github.com/h2o/picotls) ====
 

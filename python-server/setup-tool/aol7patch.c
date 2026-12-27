@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <winsock.h>
 #include <shlobj.h>
-#include "aol7setup.h"
+#include "aol7patch.h"
 #include "relay98.h"
 
 #define AOL_NAME "AmericaOnline.aol.com"
@@ -545,13 +545,13 @@ static void start_aol(void) {
     DestroyWindow(window);
     if (found < 0) {
         if (MessageBox(NULL, count ? "None of your servers answers right now. Start AOL anyway?"
-                       : "Your list of servers cannot be read. Run aol7setup again.\n\nStart AOL anyway?",
+                       : "Your list of servers cannot be read. Run aol7patch again.\n\nStart AOL anyway?",
                        "Start AOL", MB_YESNO | MB_ICONEXCLAMATION) != IDYES) return;
     } else {
         hosts_path(hosts);
         cert_path(path, folder, list[found]);
         if (GetFileAttributes(path) != 0xFFFFFFFF) {
-            if (!relay_certificate(path, cert, &size)) problem = "The server's certificate cannot be read. Run aol7setup again.";
+            if (!relay_certificate(path, cert, &size)) problem = "The server's certificate cannot be read. Run aol7patch again.";
             else if ((listener = relay_open()) == INVALID_SOCKET) problem = "The encryption could not be started. Restart the computer and try again.";
             if (problem) { /* never go on without encryption */
                 MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
