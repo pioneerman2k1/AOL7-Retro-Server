@@ -8,6 +8,7 @@ from unittest import mock
 import fdo
 import p3
 import tunnel
+import ads
 import web
 from test_server import client, frames, signed_on
 from test_tunnel import Caller
@@ -127,6 +128,97 @@ class FetchTests(unittest.TestCase):
         self.assertIn(b"is busy", self.web.answer(get("http://site.example/x")))
         self.assertNotIn("http://site.example/x", self.web.kept)
 
+    def test_ads(self):
+        self.web.mode = "2001"
+        old = "http://m.doubleclick.net/viewad/1-468x60.gif"
+        ad = "http://ad.doubleclick.net/%s/some.site/home;sz=468x60;ord=%s"
+        site = "/web/%s0701id_/"
+        self.site.pages[site % 2001 + ad % ("ad", 1)] = 200, {"Content-Type": "image/gif"}, b"GIF of the time"
+        self.site.pages[site % 2001 + ad % ("ad", 2)] = 302, {"Location": "http://web.archive.org" + site % 2009 + ad % ("ad", 2)}, b""
+        self.site.pages[site % 2009 + ad % ("ad", 2)] = 200, {"Content-Type": "image/gif"}, b"GIF much later"
+        gone = "http://ad.example.org/lost.gif"
+        self.site.pages[site % 2001 + ad % ("ad", 3)] = 302, {"Location": "http://web.archive.org" + site % 2001 + gone}, b""
+        self.site.pages[site % 2001 + ad % ("ad", 5)] = 429, {}, b"slow down"
+
+        def ask(url, member=None):
+            head, _, body = self.web.answer(get(url), member).partition(b"\r\n\r\n")
+            return head.decode(), body
+
+        with mock.patch.object(ads, "originals", lambda: {"468x60": [old]}):
+            self.assertEqual(ask(ad % ("ad", 1))[1], b"GIF of the time")
+            for number in 2, 3, 4:  # too late, its picture is lost, never saved
+                self.assertIn(f"302 Found\r\nlocation: {old}\r\n", ask(ad % ("ad", number))[0])
+            self.assertIn(f'<img src="{old}"'.encode(), ask(ad % ("adi", 4))[1])
+            self.assertIn(f"document.write('<img src=\"{old}\"".encode(), ask(ad % ("adj", 4))[1])
+            for url in (ad % ("ad", 5), old, "http://ads.example.com/image.ng/size=90x20", "http://www.example.com/RealMedia/ads/adstream_nx.cgi/x"):
+                self.assertEqual(ask(url)[1], ads.BLANK)
+            self.assertIn(old.encode(), ask("http://ads.example.com/html/1/aol?target=_top&height=60&width=468")[1])
+            self.assertNotIn(ad % ("ad", 5), self.web.kept)  # asked again later
+            self.assertEqual(ask(ad % ("ad", 1), mock.Mock(kids=True))[1], ads.BLANK)
+        for host in "ads.example.com", "ngads.example.com", "www.example.com":
+            self.assertEqual(ask(f"http://{host}/js.ng/x")[1], b"")
+        pop = "http://ads.example.com/html.ng/site=x&pgsec=popunder"
+        self.site.pages[site % 2001 + pop] = 200, {"Content-Type": "text/html"}, b"<script>window.open()</script>"
+        self.assertNotIn(b"script", ask(pop)[1])
+        for url in ("http://ad.doubleclick.net/jump/some.site;ord=1?", "http://www.ad.nl/", "http://ads.com/", "http://adobe.example.com/"):
+            self.assertIn(b"Page Not Available", ask(url)[1])
+
+    def test_scripts_that_are_none(self):
+        self.web.mode = "2001"
+        for name, saved, given in (("a.js", b"var a = 1;", b"var a = 1;"), ("b.js", b"<!-- hide\nvar b;", b"<!-- hide\nvar b;"),
+                                   ("c.js", b"\n<!DOCTYPE html><html>Sorry", b""), ("d.JS", b"# robots.txt", b"")):
+            self.site.pages["/web/20010701id_/http://site.example/" + name] = 200, {}, saved
+            self.assertEqual(self.web.answer(get("http://site.example/" + name)).partition(b"\r\n\r\n")[2], given)
+        answer = self.web.answer(get("http://site.example/lost.js"))
+        self.assertTrue(answer.startswith(b"HTTP/1.0 200") and answer.endswith(b"\r\n\r\n"), answer)
+
+    def test_ads_that_are_scripts(self):
+        self.web.mode = "2001"
+        html = "http://ads.example.com/html/1/aol?width=468&height=60&htmlpre=document.write%28&ctype=application/x-javascript"
+        for address in html, "http://ads.example.com/file/ads.js":
+            for saved in None, b"<html>404 Not Found</html>":
+                if saved:
+                    self.web.kept.clear()
+                    self.site.pages["/web/20010701id_/" + address] = 200, {}, saved
+                head, _, body = self.web.answer(get(address)).partition(b"\r\n\r\n")
+                self.assertIn(b"content-type: application/x-javascript", head)
+                self.assertTrue(body.startswith(b"document.write('<img") if address is html else body == b"", body)
+
+    def test_an_ad_script_that_was_only_a_picture(self):
+        self.web.mode = "2001"
+        ad, dot = "http://ads.example.com/js.ng/site=x&ad_size=468x60", "http://ads.example.com/dot.gif"
+        self.site.pages["/web/20010701id_/" + ad] = 302, {"Location": "http://web.archive.org/web/20010702id_/" + dot}, b""
+        for date in "0701", "0702":
+            self.site.pages[f"/web/2001{date}id_/{dot}"] = 200, {"Content-Type": "image/gif"}, b"GIF89a"
+        answer = self.web.answer(get(ad))
+        self.assertTrue(answer.startswith(b"HTTP/1.0 200") and b"\r\n\r\ndocument.write('<img" in answer, answer)
+
+    def test_script_errors_stay_quiet(self):
+        q = web.QUIET
+        for page, after in ((b"<!DOCTYPE x>\n<html><HEAD lang=en><title>", b"<!DOCTYPE x>\n<html><HEAD lang=en>" + q + b"<title>"),
+                            (b"<!-- <head> --><html><body>", b"<!-- <head>" + q + b" --><html><body>"),
+                            (b"<html><header>x", q + b"<html><header>x"), (b"<script>f()</script>", q + b"<script>f()</script>"),
+                            (b"<SPAN id=x><DIV>\r\n<html>", q + b"<SPAN id=x><DIV>\r\n<html>"),
+                            (b"<!-- hide\nvar a = '<head>';\n// -->", None), (b"document.write('<html><head>')", None), (b"", None)):
+            self.assertEqual(web.quiet(page), after or page)
+        self.web.mode = "2001"
+        for kind, given in ("text/html; charset=x", b"<head>" + q), ("text/plain", b"<head>"):
+            self.site.pages["/web/20010701id_/http://site.example/" + kind[5]] = 200, {"Content-Type": kind}, b"<head>"
+            self.assertEqual(self.page("/" + kind[5])[1], given)
+
+    def test_an_error_page_saved_with_one_more_slash(self):
+        self.web.mode = "2001"
+        self.site.pages["/web/20010701id_/http://site.example/a.jsp"] = (
+            302, {"Location": "http://web.archive.org/web/20010702id_/http://site.example:80/a.jsp/"}, b"")
+        self.site.pages["/web/20010901id_/http://site.example/a.jsp"] = 200, {}, b"the page"
+        self.assertEqual(self.page("/a.jsp")[1], b"the page")
+
+    def test_the_list_of_ads(self):
+        for size, addresses in ads.originals().items():
+            self.assertRegex(size, r"^\d+x\d+$")
+            for address in addresses:
+                self.assertTrue(ads.is_ad(address) and address.startswith("http://") and not re.search(r"['\"<>\\]", address), address)
+
     def test_the_archive_is_asked_over_few_connections(self):
         self.web.mode = "2001"
         names = [f"p{n}.gif" for n in range(30)]
@@ -171,18 +263,18 @@ class FetchTests(unittest.TestCase):
         self.web.mode = "2001"
         page = b"<script>if (a.location.href == b) location.href = '/?' + 'hasFlash=true';</script>hello"
         self.site.pages["/web/20010701id_/http://site.example/"] = 200, {"Content-Type": "text/html"}, page
-        self.assertEqual(self.page("/")[1], page)
+        self.assertEqual(self.page("/")[1], web.QUIET + page)
         later = "/web/20110331id_/http://site.example/?hasFlash=true"
         self.site.pages["/web/20010701id_/http://site.example/?hasFlash=true"] = 302, {"Location": "http://web.archive.org" + later}, b""
         self.site.pages[later] = 200, {"Content-Type": "text/html"}, b"ten years later"
-        still = b"<script>if (a.location.href == b) var stays_put = '/?' + 'hasFlash=true';</script>hello"
+        still = web.QUIET + b"<script>if (a.location.href == b) var stays_put = '/?' + 'hasFlash=true';</script>hello"
         for address in ("/?hasFlash=true", "/?noFlash=1"):  # saved much later; never saved
             head, body = self.page(address)
             self.assertEqual(body, still)
             self.assertIn(f"content-length: {len(still)}", head)
         self.site.pages["/web/20010701id_/http://site.example/x"] = 302, {"Location": "http://web.archive.org" + later[:-13]}, b""
         self.assertIn("302 Found", self.page("/x")[0])  # a forward by a page of 2011 does not make it 2011 for the next one
-        self.assertEqual(self.page("/")[1], page)
+        self.assertEqual(self.page("/")[1], web.QUIET + page)
         self.assertIn(b"no copy", self.page("/?story=1")[1])
         self.assertIn(b"no copy", self.page("/other?hasFlash=true")[1])
 

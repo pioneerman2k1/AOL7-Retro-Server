@@ -120,7 +120,9 @@ itself is not in it. `accounts.py` can remove an account.
 
 **Chat rooms.** Click **Chat**, or use keyword `chat`. Type the name of a room: Lobby is always
 there, and a new name opens a new room that anyone on the server can see and enter. A room
-ends when the last person leaves. What is said is not saved.
+ends when the last person leaves. What is said is not saved. `//roll` rolls two dice for all to see;
+`//roll-dice3-sides20` rolls three with 20 sides (up to 15 dice and 999 sides). `{S welcome` plays that sound
+for everyone in the room who has `welcome.wav` in their AOL folder.
 
 **Mail.** **Write** and **Read** use AOL's own mail windows. Mail goes to screen names on this
 server, and can carry one file of up to 10 MB and ask for a return receipt. The mailbox flag goes up
@@ -138,7 +140,8 @@ stored readable in that file, so keep the file private. So far it was only teste
 **The web.** Off until you choose where pages come from, by adding one of these when you start the server:
 
 - `--web 2001`: pages as the Internet Archive saved them around that year. They suit the old browser best;
-  some pages or pictures are missing, and forms do not work.
+  some pages or pictures are missing, and forms do not work. Where an ad is missing, another real one from 2001 is shown,
+  if there is one of that size in `ads.txt`, else nothing.
 - `--web live`: today's web. For the addresses in `keywords.txt` a year is safer: some have changed owners since.
   The server handles modern encryption and leaves out what the old browser cannot
   use, but many sites will still look wrong or not work.

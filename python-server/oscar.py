@@ -4,8 +4,10 @@ AOL 7.0 leaves these to a built-in copy of AIM, which opens its own connection (
 tunnel.py) and speaks AIM's protocol, OSCAR. Requests ("SNACs") carry a family and a type:
 1 general, 2 profiles, 3 who is online, 4 messages, 9 privacy, 0x13 the stored buddy list.
 """
+import html
 import json
 import os
+import re
 import struct
 import threading
 import time
@@ -99,6 +101,18 @@ class Hub:
         with self.lock:
             session = self.sessions.get(key(name))
             return session.online() if session else []
+
+    def profile(self, name: str, reader: str) -> str:
+        """A member's profile as plain text, or "" if there is none or one of the two blocks the other."""
+        with self.lock:
+            session = self.sessions.get(key(name))
+            if not session or self.blocks(name, reader) or self.blocks(reader, name):
+                return ""
+            kind, data = session.profile.get(1, b""), session.profile.get(2, b"")
+        text = data.decode("utf-16-be" if b"unicode" in kind.lower() else "latin-1", "replace")
+        text = re.sub(r"(?is)<(style|title)\b.*?</\1\s*>|[\r\n]+", "", text)
+        text = html.unescape(re.sub(r"<[^>]*>", "", re.sub(r"(?i)<(br|p|/p|/div)\b[^>]*>", "\n", text)))
+        return re.sub(r"\n{3,}", "\n\n", text).strip()
 
     def save(self, name: str):
         if not self.folder:

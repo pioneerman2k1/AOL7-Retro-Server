@@ -135,7 +135,7 @@ class MailTests(unittest.TestCase):
         if said != [files.ABOUT + files.INFO]:
             return said
         said = self.raw(link, files.INFO + b"\0" + (len(data) if size is None else size).to_bytes(4, "little") + bytes(22))
-        for request in test_files.requests(data) if said[0][:3] == b"tf\x80" else ():
+        for request in test_files.requests(data) if said[0][:3] == b"tf\xa0" else ():
             said = self.raw(link, files.BLOCKS + request)
         return said
 
@@ -163,7 +163,8 @@ class MailTests(unittest.TestCase):
         data = b"a secret \x0d[]" * 3000
         said = self.attach(bob, data)
         self.assertEqual(said[0][:2], files.MORE)
-        self.assertIn((mail.DONE, b""), fdo.decode(said[1][2:]))
+        self.assertEqual(said[1], files.over())
+        self.assertIn((mail.DONE, b""), fdo.decode(said[2][2:]))
         self.assertEqual(dict(self.ask(ann, b"m7"))[mail.ROW_FLAGS], b"\1")
         found = self.open(ann, 1)
         self.assertEqual((dict(found)[mail.FILE_NAME], dict(found)[mail.FILE_SIZE]), (b"a.txt\0", len(data).to_bytes(4, "big")))
@@ -189,6 +190,18 @@ class MailTests(unittest.TestCase):
             self.assertEqual(self.raw(bob, stray), [])
         self.assertIn((mail.DONE, b""), self.send(bob))
         self.assertEqual([row[5] for row in self.post.rows("Ann", "new")], [0])
+
+    def test_canceling(self):
+        ann, bob = self.join("Ann"), self.join("Bob Bee")
+        data = bytes(range(256)) * 40
+        with unittest.mock.patch.object(test_files, "requests", lambda data, whole=test_files.requests: whole(data)[:3]):
+            self.assertEqual([said[:2] for said in self.attach(bob, data)], [files.MORE])  # the rest is still to come
+        over, *_ = self.raw(bob, files.STOPPED + b"\xfe")
+        self.assertEqual(over, files.over("The mail was not sent."))
+        self.assertEqual(self.raw(bob, files.BLOCKS + test_files.requests(data)[3]), [])  # was already on its way
+        self.assertEqual(self.post.rows("Ann", "new"), [])
+        self.attach(bob, data)
+        self.assertEqual(self.take(ann, 1)[1], data)
 
     def test_file_names(self):
         for name, plain in ((b"C:\\dos\\a.txt", b"a.txt"), (b"../../etc/passwd", b"passwd"), (b"a:b?\x01.exe", b"a_b__.exe"), (b"\\", b"file"), (b"", b"file")):

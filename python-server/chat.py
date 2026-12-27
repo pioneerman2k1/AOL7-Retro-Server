@@ -5,6 +5,7 @@ announces who comes and goes. The server sends it short requests that name peopl
 their number in the room.
 """
 import re
+import secrets
 import threading
 
 import fdo
@@ -15,12 +16,18 @@ MOST = 23        # people in one room
 MAX_NAME = 20    # characters in a room's name
 MAX_LINE = 200   # characters in one line
 ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
+PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Send Message" in the window that opens
 INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
 MAX_INVITED = 50  # names in one invitation
 MAX_INVITATION = 8000  # bytes
 ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
+ANNOUNCED = b"Ab"                                 # a line from somebody who is not in the list: name and text
+HOST = "OnlineHost"
+ROLL = re.compile(r"(?i)//roll((?:\s*-\s*(?:dice|sides)\s*\d{1,3})*)")
+MOST_DICE, MOST_SIDES = 15, 999                   # as on AOL; two dice with six sides if nothing is said
 TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects the text and the list
 TYPED_TAG = b"\2\0"                              # not below 256: the people in the list have those
+NEW_MESSAGE, TO_FIELD, MESSAGE_FIELD = bytes.fromhex("29b443"), b"\1", b"\2"  # AOL's window for an instant message
 USE_WINDOW = (11, 0)                              # the chat tool takes over the selected window
 
 
@@ -127,12 +134,38 @@ class Rooms:
             guest, room = self.invited.get(number, ("", None))
             return room.name if guest == key(member.name) and self.rooms.get(key(room.name)) is room else ""
 
+    def neighbor(self, member, name: str):
+        """The other person of this name in the same room, or None."""
+        with self.lock:
+            room = self.places.get(member, (None, 0))[0]
+            return next((other for other in room.people.values() if key(other.name) == key(name)), None) if room else None
+
     def say(self, member, text: str):
         text = clean(text, MAX_LINE)
         with self.lock:
             room, number = self.places.get(member, (None, 0))
             if room and text:
-                room.tell(LINE + bytes([number]) + _text(text))
+                rolled = roll(member.name, text)
+                room.tell(_announced(rolled) if rolled else LINE + bytes([number]) + _text(text))
+
+
+def roll(name: str, text: str) -> str:
+    """What the room hears after "//roll" or "//roll-dice3-sides20", or "" if the line is something else."""
+    asked = ROLL.fullmatch(text)
+    if not asked:
+        return ""
+    given = {k.lower(): int(n) for k, n in re.findall(r"([A-Za-z]+)\s*(\d+)", asked[1])}
+    dice, sides = given.get("dice", 2), given.get("sides", 6)
+    if not (1 <= dice <= MOST_DICE and 1 <= sides <= MOST_SIDES):
+        return ""
+    numbers = " ".join(str(secrets.randbelow(sides) + 1) for _ in range(dice))
+    return f"{name} rolled {dice} {sides}-sided {'die' if dice == 1 else 'dice'}: {numbers}"
+
+
+def _announced(text: str) -> bytes:
+    """Each part: its size and the two bytes of its character set (0 is the usual one), then the text."""
+    parts = [part.encode("latin-1", "replace")[:250] for part in (HOST, text)]
+    return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
 
 
 def _text(text: str) -> bytes:
@@ -165,6 +198,8 @@ def room_window(name: str, visit: int) -> bytes:
                       a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER),
                       a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.REPLACE), a(windows.END_DATA), a(windows.UPDATE),
                       a(windows.FOCUS), a(windows.END_CONTEXT))
+    pick = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, PICKED), a(windows.CONTEXT_TAG, PEOPLE_TAG),
+                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
         a(windows.PRESET_GID, windows.window_id("chatroom")),
@@ -174,6 +209,7 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.START_OBJECT, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), a(windows.SIZE, bytes([56, 14])),
         a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 14])),
+        a(windows.SELECT_ACTION, pick),
         a(windows.END_OBJECT),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG),
@@ -182,6 +218,20 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.SELECT_ACTION, send),
         a(windows.END_OBJECT), a(windows.END_OBJECT),
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
+
+
+def person_window(name: str, profile: str, me: bool) -> bytes:
+    """What a double click on somebody in the list opens."""
+    text = profile or ("You have not written a profile yet." if me else f"{name} has not written a profile.")
+    return windows.page("person", name, text, [] if me else [("Send Message", WRITE)])
+
+
+def message_window(name: str) -> bytes:
+    """AOL's own window for an instant message, with the name filled in and the cursor in the field for the text."""
+    a = fdo.atom
+    return fdo.stream(a(fdo.INVOKE_LOCAL, NEW_MESSAGE), a(windows.CONTEXT_TAG, TO_FIELD), a(windows.REPLACE, _text(name)[:-1]),
+                      a(windows.END_DATA), a(windows.END_CONTEXT), a(windows.CONTEXT_TAG, MESSAGE_FIELD), a(windows.FOCUS),
+                      a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
 def list_window(rooms: list, message: str = "", response_id: bytes = b"") -> bytes:

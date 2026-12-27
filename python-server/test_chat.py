@@ -57,6 +57,22 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.send(bob, chat.SAY, " \0\r\n "), [])
         self.assertEqual(self.rooms.list(), [("Lobby", 2)])
 
+    def test_dice(self):
+        ann, bob = self.join("Ann", "Den"), self.join("Bob", "Den")
+        self.heard(ann)
+        for said, dice, sides in (("//roll", 2, 6), (" //ROLL ", 2, 6), ("//roll-dice1-sides20", 1, 20), ("//roll -dice15 -sides999", 15, 999),
+                                  ("//roll -sides4", 2, 4), ("//roll-sides1-dice3", 3, 1)):
+            [heard] = self.send(bob, chat.SAY, said)
+            self.assertEqual(self.heard(ann), [heard])
+            self.assertEqual(heard[:18], b"Ab\x0c\0\0OnlineHost" + bytes([len(heard) - 16]) + b"\0\0")
+            words, _, numbers = heard[18:].decode().partition(": ")
+            self.assertEqual(words, f"Bob rolled {dice} {sides}-sided {'die' if dice == 1 else 'dice'}")
+            self.assertEqual(len(numbers.split()), dice)
+            self.assertTrue(all(1 <= int(n) <= sides for n in numbers.split()), numbers)
+        self.assertEqual({chat.roll("Ann", "//roll-dice1-sides2")[-1] for _ in range(200)}, {"1", "2"})
+        for said in ("//rolls", "//roll 3", "//roll-dice0", "//roll-dice16", "//roll-sides0", "//roll-dice9999", "I //roll", "/roll"):
+            self.assertEqual(self.send(bob, chat.SAY, said), [b"AA\2" + said.encode() + b"\0"])
+
     def test_the_window_comes_before_the_people(self):
         out = self.send(self.join("Ann"), chat.ENTER, "Den")
         window = next(i for i, sent in enumerate(out) if fdo.atom(chat.USE_WINDOW) in sent)
@@ -127,6 +143,9 @@ class ChatTests(unittest.TestCase):
         link.feed(b"\x2a\2\0\0" + len(said).to_bytes(2, "big") + said)
         self.assertEqual(len(log), 2)
         self.assertNotIn(b"a secret".hex(), str(log))
+        rolled = b"zT\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"//roll"))
+        link.feed(b"\x2a\2\0\1" + len(rolled).to_bytes(2, "big") + rolled)
+        self.assertNotIn(b"rolled".hex(), str(log))
 
 
 class BuddyChatTests(ChatTests):
@@ -208,6 +227,28 @@ class BuddyChatTests(ChatTests):
         self.assertIn(b"turned off", b"".join(self.invite(self.join("Ann"), "Bob Bee", "x")))
         damaged = b"\1\1\x7f" + fdo.atom(fdo.END)
         self.assertIn(b"could not be read", ann._token(chat.INVITE, damaged, damaged))
+
+    def test_choosing_a_person(self):
+        ann, bob = self.join("Ann", "Lobby"), self.join("Bob Bee", "Lobby")
+        self.join("Cat", "Den")
+        self.heard(ann)
+        self.assertEqual(self.send(ann, chat.WRITE), [])  # nobody was chosen
+        session = oscar.Session(self.hub, "Bob Bee", lambda data: None)
+        session.start()
+        session.profile = {1: b'text/aolrtf; charset="us-ascii"', 2: b"<HTML><BODY>I like<BR><B>cats</B> &amp; tea</BODY></HTML>"}
+        got = b"".join(self.send(ann, chat.PICKED, "bobbee"))
+        self.assertIn(windows.text_bytes("I like\ncats & tea"), got)
+        self.assertIn(windows.text_bytes("Send Message"), got)
+        self.assertIn(b"Bob Bee", b"".join(self.send(ann, chat.WRITE)))
+        self.hub.items("Bob Bee")[(0, 1)] = ["Ann", oscar.DENY, b""]
+        got = b"".join(self.send(ann, chat.PICKED, "Bob Bee"))
+        self.assertNotIn(b"cats", got)
+        self.assertIn(b"has not written", got)
+        got = b"".join(self.send(ann, chat.PICKED, "Ann"))
+        self.assertIn(b"You have not", got)
+        self.assertNotIn(b"Send Message", got)
+        for name in ("Cat", "Nobody", ""):  # not in this room
+            self.assertIn(b"has left the room", b"".join(self.send(ann, chat.PICKED, name)))
 
     def test_not_recorded(self):
         self.assertNotIn("secret", Link._loggable(chat.INVITE + b"secret"))

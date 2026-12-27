@@ -78,6 +78,7 @@ class Link:
         self.upload = self.download = None
         self.known = set()       # locked messages the relay can already open
         self.visits = 0          # rooms entered so far
+        self.picked = ""         # the person last chosen in the list of a chat room
         self.inviting = b""      # the first pieces of an invitation to Buddy Chat
         self.heard = deque()     # requests from the chat room and mailbox, from any thread
         self.wake = wake  # called from any thread when flush() has something to send
@@ -249,12 +250,12 @@ class Link:
             return payload[:2].decode() + " (not saved)"
         if payload[:2] == PACKET:  # these hold messages
             return f"yc ({len(payload)} bytes, not saved)"
-        if payload[:2] in (chat.INVITE, chat.SAY, chat.LINE, mail.SEND, files.BLOCKS, files.INFO, files.START, files.BLOCK, files.GROUP_END, files.LAST):
+        if payload[:2] in (chat.INVITE, chat.SAY, chat.LINE, chat.ANNOUNCED, mail.SEND, files.BLOCKS, files.INFO, files.START, files.BLOCK, files.GROUP_END, files.LAST):
             return f"{payload[:2].decode()} ({len(payload)} bytes, not saved)"
         return payload.hex()
 
     def _record_sent(self, kind: str, payload: bytes, raw: bytes):
-        self.record({"dir": "tx", "type": kind, "payload": self._loggable(payload)} if payload[:2] in (PACKET, chat.LINE, files.START, files.BLOCK, files.GROUP_END, files.LAST)
+        self.record({"dir": "tx", "type": kind, "payload": self._loggable(payload)} if payload[:2] in (PACKET, chat.LINE, chat.ANNOUNCED, files.START, files.BLOCK, files.GROUP_END, files.LAST)
                     else {"dir": "tx", "type": kind, "hex": raw.hex()})
 
     def _flap(self, channel: int, data: bytes) -> bytes:
@@ -310,6 +311,11 @@ class Link:
         if token == chat.SAY:
             self.rooms.say(self, (self._fields(body)["text"] or [""])[0])
             return b""
+        if token == chat.PICKED:
+            return self._person((self._fields(body)["text"] or [""])[0])
+        if token == chat.WRITE:
+            return (self._stream(windows.close("person")) + self._stream(chat.message_window(self.picked), secret=True)
+                    if self.picked else b"")
         if token == chat.LEAVE:
             if int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big") == self.visits:
                 self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
@@ -338,6 +344,9 @@ class Link:
         if token == files.GO:
             return b"".join(self._data(block) for block in self.download.next()) if self.download else b""
         if token in (files.STOPPED, files.FAILED):
+            if self.upload:
+                self.sending = self.upload = None
+                return self._data(files.over("The mail was not sent.")) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
             self.download = None
             return b""
         if token in (mail.STATUS, mail.UNSEND):
@@ -481,6 +490,15 @@ class Link:
         self.record({"dir": "note", "type": "chat room", "payload": name})
         return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits))
 
+    def _person(self, name: str) -> bytes:
+        """The profile of somebody in the same room."""
+        other = self.rooms.neighbor(self, name)
+        if not other:
+            return self._stream(windows.page("person", "Chat", "This person has left the room."))
+        self.picked = other.name
+        return self._stream(windows.close("person")) + self._stream(
+            chat.person_window(other.name, self.hub.profile(other.name, self.name), other is self), secret=True)
+
     def _invite(self, body: bytes) -> bytes:
         """Buddy Chat: a private room for this member and the people named."""
         def say(text):
@@ -578,6 +596,7 @@ class Link:
         if locked and len(upload.tag) != sealed.FILE_TAG_SIZE:
             return answer + self._no_file("Not sent. The attached file was not encrypted.")
         self.sending = self.upload = None
+        answer += self._data(files.over())
         try:
             self.post.send(self.name, draft, self._members(), locked,
                            mail.File(self.locked_name if locked else draft.file_name or b"file", upload.data, upload.tag))
@@ -587,8 +606,9 @@ class Link:
         return answer + self._stream(mail.sent())
 
     def _no_file(self, reason: str) -> bytes:
+        end = self._data(files.over("The mail was not sent.")) if self.upload else b""
         self.sending = self.upload = None
-        return self._stream(mail.not_sent(reason))
+        return end + self._stream(mail.not_sent(reason))
 
     def _file_wanted(self, number: int) -> bytes:
         found, head = self.post.file(self.name, number, whole=True), b""

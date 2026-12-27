@@ -19,6 +19,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
+import ads
 import fdo
 import names
 import sites
@@ -54,6 +55,11 @@ SAVED = re.compile(r"https?://web\.archive\.org/web/(\d+)id_/(.+)")
 
 LATE = 3                          # years after the chosen one: such a copy is often made for much newer browsers
 FLASH = re.compile(r"flash|plugin", re.I)  # in the words after an address: a page tells itself what the browser has
+ERROR_COPY = re.compile(r"(?i)\.(html?|jsp|asp|php|cgi)/$")  # x.jsp/ is not x.jsp: what was saved there is an error page
+PAGE = re.compile(rb"(?is)\s*(?:<!--.{0,3000}?-->\s*|<!doctype[^>]{0,300}>\s*)*<(?:html|head|title|meta|base|script|frameset|body|span|div|center|table|font|link|style)\b")
+HEAD = re.compile(rb"(?i)<head(?:\s[^>]*)?>")
+QUIET = b"<script>window.onerror=function(){return true}</script>"  # as browsers do today: scripts are often missing
+NO_SCRIPT = re.compile(rb"\s*(<(?!!--)|#)")  # a web page or a robots.txt
 LEAVES = re.compile(rb"(?i)(?<![.\w])location\.href(?=\s*=[^=])")
 
 
@@ -208,6 +214,8 @@ class Web:
             if self.mode == OFF:
                 raise Problem("Web sites are turned off on this server.")
             if member and member.kids and not self._for_kids(url, headers.get("referer", "")):
+                if self.mode != LIVE and ads.is_ad(url):
+                    return self._instead(url)
                 raise Problem("This page is not on the list for kids. Try keyword: kids")
             if method not in ("GET", "HEAD", "POST"):
                 raise Problem("The browser asked for something this server does not support.")
@@ -253,8 +261,9 @@ class Web:
                 if url in self.kept:
                     self.kept.move_to_end(url)
                     return self.kept[url]
-            answer = self._saved(method, url, headers, deadline)
-            if answer.startswith((b"HTTP/1.0 200", b"HTTP/1.0 302")):
+            get = self._ad if ads.is_ad(url) else self._script if urlsplit(url).path.lower().endswith(".js") else self._saved
+            answer = get(method, url, headers, deadline)
+            if answer.startswith((b"HTTP/1.0 200", b"HTTP/1.0 302")) and b"\r\ncache-control: no-cache" not in answer[:300]:
                 self._keep(url, answer)
             return answer
         status, reason, got, data = self._load(method, url, headers, body, deadline)
@@ -271,6 +280,50 @@ class Web:
             if got.get("location"):
                 got["location"] = plain_url(where)
         return finish(status, reason, got, data)
+
+    def _script(self, method, url, headers, deadline) -> bytes:
+        """Of some scripts only an error page was saved: AOL would run that and complain."""
+        try:
+            answer = self._saved(method, url, headers, deadline)
+        except Problem as problem:
+            if str(problem) == BUSY:
+                raise
+            answer = b""
+        head, _, body = answer.partition(b"\r\n\r\n")
+        if head.startswith(b"HTTP/1.0 302") or head.startswith(b"HTTP/1.0 200") and not NO_SCRIPT.match(body):
+            return answer
+        return reply(200, "OK", {"content-type": "application/x-javascript"}, b"")
+
+    def _ad(self, method, url, headers, deadline) -> bytes:
+        """The ad itself if it was saved in time, else another one of that size, else an empty place."""
+        if ads.POPUP.search(url):  # nothing at all is right for a script and for a window
+            return reply(200, "OK", {"content-type": "text/html"}, b"")
+        try:
+            answer = self._saved(method, url, headers, deadline, late=False)
+            if answer.startswith(b"HTTP/1.0 200"):
+                if ads.PROGRAM.search(url) and NO_SCRIPT.match(answer.partition(b"\r\n\r\n")[2]):
+                    return self._instead(url, picture=ads.choose(url))
+                return answer
+            if where := re.match(rb"HTTP/1\.0 302 .*\r\nlocation: (.*)\r\n", answer):  # often to a picture that was not saved
+                target = plain_form(where[1].decode("latin-1"))
+                picture = self._saved(method, target, headers, deadline, late=False)
+                if ads.PROGRAM.search(url) and b"\r\ncontent-type: image" in picture.lower():
+                    return self._instead(url, picture=ads.choose(url))  # a clear dot, which AOL would run as a script
+                if picture.startswith((b"HTTP/1.0 200", b"HTTP/1.0 302")):
+                    self._keep(target, picture)
+                    return answer
+        except Problem as problem:
+            if str(problem) == BUSY:
+                return self._instead(url, "no-cache")
+        except (OSError, http.client.HTTPException):
+            return self._instead(url, "no-cache")
+        return self._instead(url, picture=ads.choose(url))
+
+    def _instead(self, url, cache: str = "", picture: str = "") -> bytes:
+        kind, data = ads.stand_in(url, picture)
+        if picture and data == ads.BLANK:
+            return reply(302, "Found", {"location": picture}, b"")
+        return reply(200, "OK", {"content-type": kind, **({"cache-control": cache} if cache else {})}, data)
 
     def _keep(self, url: str, answer: bytes):
         with self.lock:
@@ -310,8 +363,8 @@ class Web:
         finally:
             link.close()
 
-    def _saved(self, method, url, headers, deadline) -> bytes:
-        """The page as the Internet Archive has it from around the chosen year."""
+    def _saved(self, method, url, headers, deadline, late: bool = True) -> bytes:
+        """The page as the Internet Archive has it from around the chosen year. ``late``: a much newer copy will do."""
         with self.lock:
             date = self.dates.get(url, self.mode + "0701")
         where = f"https://{ARCHIVE}/web/{date}id_/{url}"
@@ -327,11 +380,19 @@ class Web:
                     raise Problem(f"The Internet Archive has no copy of this page from around {self.mode}.")
                 if status in (429, 503):
                     raise Problem(BUSY)
+                if not late and self._late(SAVED.match(where)[1]):
+                    break
                 got = {k: v for k, v in got.items() if k == "content-type"}
+                if status == 200 and got.get("content-type", "").lower().startswith("text/html"):
+                    data = quiet(data)
                 return finish(status, reason, got, data)
             where = urljoin(where, got["location"])
             if not (found := SAVED.match(where)):
                 break
+            if ERROR_COPY.search(found[2]) and not url.endswith("/") and date.endswith("0701"):
+                date = self.mode + "0901"
+                where = f"https://{ARCHIVE}/web/{date}id_/{url}"
+                continue
             if not same(no_www(found[2]), no_www(url)):  # some pages reload themselves forever at the shorter name
                 if not self._late(found[1]):  # that would lead to a newer and newer web
                     self._remember(found[2], found[1])
@@ -349,6 +410,15 @@ class Web:
         except Problem:
             return b""
         return LEAVES.sub(b"var stays_put", page) if page.startswith(b"HTTP/1.0 200") else b""  # as long as before
+
+
+def quiet(page: bytes) -> bytes:
+    """A saved page without the window that Internet Explorer opens for every mistake in a script."""
+    if not PAGE.match(page):
+        return page
+    head = HEAD.search(page, 0, 5000)
+    at = head.end() if head else 0
+    return page[:at] + QUIET + page[at:]
 
 
 def parse(request: bytes):

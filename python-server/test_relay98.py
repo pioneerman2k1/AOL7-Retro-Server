@@ -254,10 +254,11 @@ class Aol:
         self.say(mail.SEND, a(mail.KIND, b"\0\0"), a(mail.ADDRESS, to), a(mail.SUBJECT, b"a file"), a(mail.END), a(fdo.END))
         assert (got := self.raw()) == files.ABOUT + files.INFO, got
         self.frame(files.INFO + b"\0" + len(data).to_bytes(4, "little") + bytes(14) + name[:6] + b"\0\0")
-        assert (got := self.raw())[:3] == b"tf\x80", got
+        assert (got := self.raw())[:3] == b"tf\xa0", got
         for number, request in enumerate(test_files.requests(data, piece), 1):
             self.frame(files.BLOCKS + request)
             assert (got := self.raw())[:6] == files.MORE + number.to_bytes(4, "big"), got
+        assert (got := self.raw()) == files.over(), got
         return self.hear()
 
     def take(self, number: int) -> tuple:

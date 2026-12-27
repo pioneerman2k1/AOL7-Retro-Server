@@ -21,7 +21,7 @@ chat rooms and mail work** between the two builds, and **web pages** open in AOL
 - `files.py`: attached files. `internet.py`: mail to and from the internet.
 - `sites.py`, `keywords.txt`: keywords for web sites, and channels. `myaol.py`: My AOL. Their pages are at `start.test` in `web.py`.
 - `tunnel.py`: the private network inside the connection that messaging and the browser use.
-- `web.py`: the web proxy for AOL's browser.
+- `web.py`: the web proxy for AOL's browser. `ads.py`, `ads.txt`: what saved pages show where an ad was lost.
 - `server.py`: the server.
 - `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
   Its copy in AOL's folder is also the relay on the old PC, see Encryption on Windows 98.
@@ -100,11 +100,16 @@ window, and in another stream (27,8), "there is none". AOL reports the rest with
 and a list tagged 0x101, and takes these tokens (person = number in the room, 1 byte):
 - `CA` person, name, 0: arrives. `CB` person: leaves.
 - `AA` person, text, 0: says something. `A&` is the same with a character set.
-- `AB`, `Ab`: a line with the name in it. `AC`, `AD`: also change the title. Not used here.
+- `Ab`: a line with the name in it, for `OnlineHost`: size of the name + 2, character set (2 bytes, 0), name, then the text likewise.
+- `AB`: likewise a line with the name in it. `AC`, `AD`: also change the title. Not used here.
 
 The list tags its entries with the person's number, so no other field may have a tag that
 low. The window reports its end through criterion 2 (7 never came); the report must be answered
 or AOL shows an hourglass and then an error.
+
+The view for the people sends its selected entry on a double click, with their name as text. "Send Message" opens AOL's own
+window, form 29b443, with `uni_invoke_local` (0,20): fields 1 (name) and 2 (message) can then be filled in the same stream. Opened
+with (73,0) instead, it is not the current window, and the name lands in whatever is.
 
 Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file transfer. AOL sends `3Y` on the main connection, fields
 marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
@@ -125,6 +130,7 @@ An attached file is announced in the message by (17,7), kind (17,20), name (17,2
 these must come before the first piece of text and the kind must be 1, or AOL shows no file. Row flag 1 in a list means "has a file",
 2 "has a picture". `files.py` explains how files travel. AOL undoes the escape `5D` only after it has looked for `5D` and `5B`
 themselves, so other bytes must not be escaped. Without `tj` first, a file lands at the top of the disk. `eD` asks for a file.
+When AOL has sent one, it needs `fX`, or it refuses every other file until the next sign-on.
 Atom (17,26) asks for a return receipt.
 
 A list is atom group 9, a message group 17; `mailbox()` and `message()` show the order. Each
@@ -218,7 +224,6 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - Profiles and away messages are readable by the server.
 - The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
   both kinds (2001 and today's); fetching them was tested apart from it.
-- Chat: no profile or private message from the list of people yet.
 - This AOL has no file transfer between members (use mail) and no warnings, so the server has neither.
 - Without the relay, AOL does not notice when the server disappears, and must be ended by hand.
 - The address book stays on the member's computer. AOL asks for a copy with `AN` ("ClientRequestList"), which gets no answer.

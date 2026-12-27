@@ -2,7 +2,8 @@
 
 Sending: "td" asks AOL about the file it has just announced, and it answers with the token given there.
 Then the server asks for the file with "tf" (flag UPLOAD). AOL sends numbered "uQ" requests, at most WINDOW
-ahead of the "uM" that answers each. Taking: "tj" describes the file, which makes
+ahead of the "uM" that answers each. "fX" ends it: until then AOL refuses to send another file. The button Cancel
+sends "xK", and needs "fX" too. Taking: "tj" describes the file, which makes
 AOL save it in its download folder and not at the top of the disk; then the server sends "tf" with name and size, AOL answers
 "xG", and gets "F7" blocks; it answers the last of each group, "F8", with another "xG". "F9" ends the file.
 
@@ -16,11 +17,11 @@ import struct
 
 ABOUT, INFO = b"td", b"zF"  # the second is our choice: the token for the answer
 DESCRIBE = b"tj"
-START, BLOCKS, MORE = b"tf", b"uQ", b"uM"
+START, BLOCKS, MORE, OVER = b"tf", b"uQ", b"uM", b"fX"
 TAKE = b"eD"  # the button Download
 GO, STOPPED, FAILED = b"xG", b"xK", b"xA"  # from AOL
 BLOCK, GROUP_END, LAST = b"F7", b"F8", b"F9"
-UPLOAD = 0x80
+UPLOAD, PROGRESS = 0x80, 0x20  # the second shows how far it is, with a button Cancel
 LAST_PIECE = 2
 WINDOW = 16                # uQ requests AOL may send ahead
 SIZE, GROUP = 350, 32      # bytes of the file per block when sending to AOL, blocks per group
@@ -39,7 +40,12 @@ def announced(raw: bytes) -> int:
 
 def ask(size: int) -> bytes:
     """Asks AOL for the file it has just announced."""
-    return START + bytes([UPLOAD]) + struct.pack("<I", size) + bytes(16)
+    return START + bytes([UPLOAD | PROGRESS]) + struct.pack("<I", size) + bytes(16)
+
+
+def over(text: str = "") -> bytes:
+    """Ends sending. AOL shows the text, or its own if there is none: "File transfer complete."."""
+    return OVER + b"\0" + (text.encode("latin-1", "replace") + b"\0" if text else b"")
 
 
 def offer(name: str, size: int) -> bytes:
