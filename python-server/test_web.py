@@ -2,6 +2,7 @@ import http.server
 import re
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import fdo
@@ -47,11 +48,12 @@ class FetchTests(unittest.TestCase):
         self.addCleanup(self.site.server_close)
         self.addCleanup(self.site.shutdown)
         self.web = web.Web(web.LIVE)
+        self.addCleanup(lambda: [link.close() for link in self.web.archive.idle])
         self.asked = []
 
         def connect(scheme, host, port, deadline):
             self.asked.append((scheme, host, port))
-            if scheme == "https":
+            if scheme == "https" and host != web.ARCHIVE:
                 raise OSError("no https here")
             link = web.http.client.HTTPConnection(host, port, timeout=5)
             link.sock = web.socket.create_connection(self.site.server_address, 5)
@@ -124,6 +126,65 @@ class FetchTests(unittest.TestCase):
         self.site.pages["/web/20010701id_/http://site.example/x"] = 429, {}, b"slow down"
         self.assertIn(b"is busy", self.web.answer(get("http://site.example/x")))
         self.assertNotIn("http://site.example/x", self.web.kept)
+
+    def test_the_archive_is_asked_over_few_connections(self):
+        self.web.mode = "2001"
+        names = [f"p{n}.gif" for n in range(30)]
+        for name in names:
+            self.site.pages[f"/web/20010701id_/http://site.example/{name}"] = 200, {"Content-Length": "2"}, b"ok"
+        with mock.patch.object(Site, "protocol_version", "HTTP/1.1"), ThreadPoolExecutor(10) as many:
+            answers = list(many.map(lambda name: self.web.answer(get(f"http://site.example/{name}")), names))
+        self.assertTrue(all(a.endswith(b"ok") for a in answers))
+        self.assertLessEqual(len(self.asked), web.ARCHIVE_LINKS)
+        self.assertEqual({scheme for scheme, *_ in self.asked}, {"https"})
+
+    def test_an_archive_that_refuses_is_asked_again_and_never_without_https(self):
+        self.web.mode = "2001"
+        self.site.pages["/web/20010701id_/http://site.example/"] = 200, {}, b"at last"
+        works, tries = web.connect, []
+
+        def refuse(scheme, host, port, deadline):
+            tries.append(scheme)
+            if len(tries) < self.enough:
+                raise ConnectionResetError
+            return works(scheme, host, port, deadline)
+
+        with mock.patch.object(web, "connect", refuse), mock.patch.object(web.time, "sleep") as slept:
+            self.enough = 100
+            self.assertIn(b"is busy", self.page("/")[1])
+            self.assertEqual([c[0][0] for c in slept.call_args_list], list(web.ARCHIVE_WAITS))
+            self.enough = len(tries) + 3
+            self.assertEqual(self.page("/")[1], b"at last")
+        self.assertEqual(set(tries), {"https"})
+
+    def test_archive_connection_that_ended_meanwhile(self):
+        self.web.mode = "2001"
+        self.site.pages["/web/20010701id_/http://site.example/"] = 200, {}, b"hello"
+        old = mock.Mock(**{"request.side_effect": BrokenPipeError})
+        self.web.archive.idle.append(old)
+        with mock.patch.object(web.time, "sleep") as slept:
+            self.assertEqual(self.page("/")[1], b"hello")
+        slept.assert_called_once_with(0)
+        old.close.assert_called_once()
+
+    def test_saved_page_that_tells_itself_about_flash(self):
+        self.web.mode = "2001"
+        page = b"<script>if (a.location.href == b) location.href = '/?' + 'hasFlash=true';</script>hello"
+        self.site.pages["/web/20010701id_/http://site.example/"] = 200, {"Content-Type": "text/html"}, page
+        self.assertEqual(self.page("/")[1], page)
+        later = "/web/20110331id_/http://site.example/?hasFlash=true"
+        self.site.pages["/web/20010701id_/http://site.example/?hasFlash=true"] = 302, {"Location": "http://web.archive.org" + later}, b""
+        self.site.pages[later] = 200, {"Content-Type": "text/html"}, b"ten years later"
+        still = b"<script>if (a.location.href == b) var stays_put = '/?' + 'hasFlash=true';</script>hello"
+        for address in ("/?hasFlash=true", "/?noFlash=1"):  # saved much later; never saved
+            head, body = self.page(address)
+            self.assertEqual(body, still)
+            self.assertIn(f"content-length: {len(still)}", head)
+        self.site.pages["/web/20010701id_/http://site.example/x"] = 302, {"Location": "http://web.archive.org" + later[:-13]}, b""
+        self.assertIn("302 Found", self.page("/x")[0])  # a forward by a page of 2011 does not make it 2011 for the next one
+        self.assertEqual(self.page("/")[1], page)
+        self.assertIn(b"no copy", self.page("/?story=1")[1])
+        self.assertIn(b"no copy", self.page("/other?hasFlash=true")[1])
 
     def test_saved_page_without_www_keeps_its_address(self):
         self.web.mode = "2001"

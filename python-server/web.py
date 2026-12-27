@@ -40,6 +40,8 @@ MAX_PAGE = 4 << 20
 MAX_REDIRECTS = 6
 MAX_KEPT = 64 << 20               # bytes of saved pages kept in memory: the Internet Archive refuses those who ask too often
 MAX_DATES = 10000
+ARCHIVE_LINKS = 4                 # connections to the Internet Archive, kept open: it refuses those who open many
+ARCHIVE_WAITS = (0, 2, 5, 10)     # seconds before each try to reach it
 WORKERS = 24                      # pages fetched at the same time, for all members together
 PASS_ON = ("accept", "accept-language", "authorization", "content-type", "cookie", "if-modified-since", "if-none-match",
            "referer", "user-agent")
@@ -47,7 +49,12 @@ PASS_BACK = ("content-type", "content-disposition", "last-modified", "etag", "ex
              "www-authenticate")
 TEXT = re.compile(r"text/(html|css|javascript)|application/(x-)?javascript|application/xhtml")
 PARTS = re.compile(r"\.(gif|jpe?g|png|css|js|swf|class|ico)$", re.I)  # of a page; pictures often come from another address
+BUSY = "The Internet Archive is busy. Wait a few minutes and try again."
 SAVED = re.compile(r"https?://web\.archive\.org/web/(\d+)id_/(.+)")
+
+LATE = 3                          # years after the chosen one: such a copy is often made for much newer browsers
+FLASH = re.compile(r"flash|plugin", re.I)  # in the words after an address: a page tells itself what the browser has
+LEAVES = re.compile(rb"(?i)(?<![.\w])location\.href(?=\s*=[^=])")
 
 
 def mode(text: str) -> str:
@@ -115,11 +122,73 @@ def connect(scheme: str, host: str, port: int, deadline: float) -> http.client.H
     return link
 
 
+def path_of(url: str) -> str:
+    parts, usual = urlsplit(url), "/%:@!$&'()*+,;=~-._"
+    return quote(parts.path or "/", safe=usual) + ("?" + quote(parts.query, safe=usual + "?[]|") if parts.query else "")
+
+
+def ask(link, method, path, headers, body, deadline):
+    """(status, reason, headers, data) from an open connection."""
+    link.request(method, path, body or None, {**headers, "accept-encoding": "identity"})
+    answer = link.getresponse()
+    got = {}
+    for name, value in answer.getheaders():
+        got.setdefault(name.lower(), []).append(value)
+    cookies = got.pop("set-cookie", [])
+    got = {k: v[-1] for k, v in got.items()}
+    if cookies:
+        got["set-cookie"] = cookies
+    data = b""
+    while piece := answer.read1(65536):
+        data += piece
+        if len(data) > MAX_PAGE:
+            raise Problem("This is too large for this server.")
+        if time.monotonic() > deadline:
+            raise Problem("The web site took too long.")
+    return answer.status, answer.reason, got, unzip(data, got.get("content-encoding", ""))
+
+
+class Archive:
+    """The Internet Archive, always over https, with a few connections that are used again and again."""
+
+    def __init__(self):
+        self.idle, self.free = [], threading.BoundedSemaphore(ARCHIVE_LINKS)
+
+    def load(self, method, url, headers, deadline):
+        if not self.free.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise Problem(BUSY)
+        try:
+            for wait in ARCHIVE_WAITS:
+                if time.monotonic() + wait > deadline:
+                    break
+                time.sleep(wait)
+                while True:
+                    used = link = None
+                    try:
+                        used = link = self.idle.pop() if self.idle else None
+                        link = link or connect("https", ARCHIVE, 443, deadline)
+                        found = ask(link, method, path_of(url), headers, b"", deadline)
+                        if link.sock:  # closed by http.client when the other side wants that
+                            self.idle.append(link)
+                        link = None
+                        return found
+                    except (OSError, http.client.HTTPException):
+                        if not used:
+                            break  # wait, then try again; an old connection may just have ended
+                    finally:
+                        if link:
+                            link.close()
+            raise Problem(BUSY)
+        finally:
+            self.free.release()
+
+
 class Web:
     """Fetches pages. Used by all connections at once."""
 
     def __init__(self, mode: str = OFF):
         self.mode = mode
+        self.archive = Archive()
         self.plain = {}  # host without working https -> when to try again
         self.workers = ThreadPoolExecutor(WORKERS, "web")
         self.kept, self.kept_size, self.lock = OrderedDict(), 0, threading.Lock()  # address -> a saved page as it was sent
@@ -229,7 +298,6 @@ class Web:
     def _load(self, method, url, headers, body, deadline):
         parts = urlsplit(url)
         host, port = parts.hostname, parts.port or 80
-        path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=~-._") + ("?" + quote(parts.query, safe="/%:@!$&'()*+,;=~-._?[]|") if parts.query else "")
         link = None
         if port == 80 and self.plain.get(host, 0) < time.monotonic():
             try:
@@ -238,23 +306,7 @@ class Web:
                 self._no_https(host)
         link = link or connect("http", host, port, deadline)
         try:
-            link.request(method, path, body or None, {**headers, "accept-encoding": "identity", "connection": "close"})
-            answer = link.getresponse()
-            got = {}
-            for name, value in answer.getheaders():
-                got.setdefault(name.lower(), []).append(value)
-            cookies = got.pop("set-cookie", [])
-            got = {k: v[-1] for k, v in got.items()}
-            if cookies:
-                got["set-cookie"] = cookies
-            data = b""
-            while piece := answer.read1(65536):
-                data += piece
-                if len(data) > MAX_PAGE:
-                    raise Problem("This is too large for this server.")
-                if time.monotonic() > deadline:
-                    raise Problem("The web site took too long.")
-            return answer.status, answer.reason, got, unzip(data, got.get("content-encoding", ""))
+            return ask(link, method, path_of(url), {**headers, "connection": "close"}, body, deadline)
         finally:
             link.close()
 
@@ -262,23 +314,41 @@ class Web:
         """The page as the Internet Archive has it from around the chosen year."""
         with self.lock:
             date = self.dates.get(url, self.mode + "0701")
-        where = f"http://{ARCHIVE}/web/{date}id_/{url}"
+        where = f"https://{ARCHIVE}/web/{date}id_/{url}"
+        telling = bool(FLASH.search(urlsplit(url).query))
         for _ in range(MAX_REDIRECTS):
-            status, reason, got, data = self._load(method, where, headers, b"", deadline)
+            if telling and self._late(SAVED.match(where)[1]) and (page := self._staying(url, headers, deadline)):
+                return page
+            status, reason, got, data = self.archive.load(method, where, headers, deadline)
             if not got.get("location"):
+                if status == 404 and telling and (page := self._staying(url, headers, deadline)):
+                    return page
                 if status == 404:
                     raise Problem(f"The Internet Archive has no copy of this page from around {self.mode}.")
                 if status in (429, 503):
-                    raise Problem("The Internet Archive is busy. Wait a few minutes and try again.")
+                    raise Problem(BUSY)
                 got = {k: v for k, v in got.items() if k == "content-type"}
                 return finish(status, reason, got, data)
             where = urljoin(where, got["location"])
             if not (found := SAVED.match(where)):
                 break
             if not same(no_www(found[2]), no_www(url)):  # some pages reload themselves forever at the shorter name
-                self._remember(found[2], found[1])
+                if not self._late(found[1]):  # that would lead to a newer and newer web
+                    self._remember(found[2], found[1])
                 return finish(302, "Found", {"location": plain_url(found[2])}, b"")
         raise Problem("The saved copy of this page cannot be found.")
+
+    def _late(self, date: str) -> bool:
+        return int(date[:4]) > int(self.mode) + LATE
+
+    def _staying(self, url, headers, deadline) -> bytes:
+        """For a page that opens itself again to tell whether the browser has Flash, when that was not saved:
+        the page without those words, kept from doing it once more. Empty if there is none."""
+        try:
+            page = self._saved("GET", urlsplit(url)._replace(query="").geturl(), headers, deadline)
+        except Problem:
+            return b""
+        return LEAVES.sub(b"var stays_put", page) if page.startswith(b"HTTP/1.0 200") else b""  # as long as before
 
 
 def parse(request: bytes):
