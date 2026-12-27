@@ -3,7 +3,7 @@
  * It does what SETUP.md describes by hand: turns off the security handshake (one byte
  * in tool\sec.cct, see patch_client.py) and points AmericaOnline.aol.com at the server
  * in the hosts file. With several servers it picks one each time AOL is started
- * (servers.c). It can also add the sounds of dialing in (dialup.c). Undo reverses everything.
+ * (servers.c). For a server whose certificate it has, it encrypts everything (relay98.c). It can also add the sounds of dialing in (dialup.c). Undo reverses everything.
  *
  * Runs on Windows 98 and later: only old Windows calls, and no C library. See build.bat.
  */
@@ -11,6 +11,7 @@
 #include <winsock.h>
 #include <shlobj.h>
 #include "aol7setup.h"
+#include "relay98.h"
 
 #define AOL_NAME "AmericaOnline.aol.com"
 #define AOL_PORT 5190
@@ -23,20 +24,6 @@
 #define API __declspec(dllexport)
 #else
 #define API static
-#endif
-
-#ifndef TEST
-/* The compiler may call these by itself. */
-void *memcpy(void *to, const void *from, size_t size) {
-    char *t = to; const char *f = from;
-    while (size--) *t++ = *f++;
-    return to;
-}
-void *memset(void *to, int value, size_t size) {
-    char *t = to;
-    while (size--) *t++ = (char)value;
-    return to;
-}
 #endif
 
 /* ---- files ---- */
@@ -267,7 +254,7 @@ static void hosts_path(char *path) {
 }
 
 /* TRUE if something accepts connections there. */
-static BOOL answers(const char *address) {
+static BOOL answers(const char *address, u_short port) {
     WSADATA started;
     SOCKET s;
     struct sockaddr_in to;
@@ -279,7 +266,7 @@ static BOOL answers(const char *address) {
     s = socket(AF_INET, SOCK_STREAM, 0);
     memset(&to, 0, sizeof to);
     to.sin_family = AF_INET;
-    to.sin_port = htons(AOL_PORT);
+    to.sin_port = htons(port);
     to.sin_addr.s_addr = inet_addr(address);
     ioctlsocket(s, FIONBIO, &nonblocking);
     connect(s, (struct sockaddr *)&to, sizeof to);
@@ -331,16 +318,18 @@ static void say(HWND window, const char *text) {
     UpdateWindow(window);
 }
 
-/* The first server that answers, or -1. Tells the window which one it is trying. */
-static int find_server(HWND window, int status, char list[][16], int count) {
-    char text[80];
+/* The first server that answers, or -1. Tells the window which one it is trying. A server with
+   a certificate in AOL's folder is only ever used encrypted. */
+static int find_server(HWND window, int status, const char *folder, char list[][16], int count) {
+    char text[80], path[MAX_PATH + 32];
     int i;
     for (i = 0; i < count; i++) {
         wsprintf(text, "Checking server %d of %d: %s", i + 1, count, list[i]);
         SetDlgItemText(window, status, text);
         UpdateWindow(window);
         UpdateWindow(GetDlgItem(window, status));
-        if (answers(list[i])) return i;
+        cert_path(path, folder, list[i]);
+        if (answers(list[i], GetFileAttributes(path) != 0xFFFFFFFF ? SECURE_PORT : AOL_PORT)) return i;
     }
     return -1;
 }
@@ -351,6 +340,29 @@ static char *own_path(char *path) {
     GetModuleFileName(NULL, path, MAX_PATH);
     for (p = path; *p; p = CharNext(p)) if (*p == '\\') name = p + 1;
     return name;
+}
+
+/* A server's owner can give its certificate along with this program, as server.crt or, with
+   several servers, <address>.crt. Copies them to AOL's folder. Returns how many servers now have
+   one, or -1 if a file is no certificate. */
+static int bring_certificates(const char *folder, char list[][16], int count) {
+    static BYTE cert[MAX_CERT];
+    char from[MAX_PATH + 32], to[MAX_PATH + 32], *name = own_path(from);
+    int i, encrypted = 0;
+    size_t size;
+    for (i = 0; i < count; i++) {
+        wsprintf(name, "%s.crt", list[i]);
+        if (count == 1 && GetFileAttributes(from) == 0xFFFFFFFF) lstrcpy(name, "server.crt");
+        cert_path(to, folder, list[i]);
+        if (GetFileAttributes(from) != 0xFFFFFFFF) {
+            if (!relay_certificate(from, cert, &size)) return -1;
+            SetFileAttributes(to, FILE_ATTRIBUTE_NORMAL); /* an older copy may be read-only */
+            if (!CopyFile(from, to, FALSE)) return -1;
+            SetFileAttributes(to, FILE_ATTRIBUTE_NORMAL); /* files from a CD are read-only */
+        }
+        if (GetFileAttributes(to) != 0xFFFFFFFF) encrypted++;
+    }
+    return encrypted;
 }
 
 /* ---- the list of servers in the window ---- */
@@ -454,7 +466,7 @@ static void run(HWND window, BOOL undo) {
     const char *problem, *silent, *unlisted;
     LPITEMIDLIST place;
     BOOL known = FALSE;
-    int count = 0, found = -1;
+    int count = 0, found = -1, encrypted = 0;
     GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
     if (!undo) {
         if (!add_typed(window)) return;
@@ -470,15 +482,23 @@ static void run(HWND window, BOOL undo) {
         return;
     }
     hosts_path(hosts);
-    if (!undo) found = find_server(window, ID_STATUS, list, count);
-    if ((problem = change_hosts(hosts, undo ? NULL : list[found < 0 ? 0 : found]))) {
+    if (!undo && (encrypted = bring_certificates(folder, list, count)) < 0) {
+        say(window, "The server's certificate (the .crt file next to this program) cannot be used. Ask the server's owner for a new copy.\r\n\r\n"
+            "AOL itself was prepared, but not pointed at the server.");
+        return;
+    }
+    if (!undo) {
+        found = find_server(window, ID_STATUS, folder, list, count);
+        cert_path(program, folder, list[found < 0 ? 0 : found]);
+    }
+    if ((problem = change_hosts(hosts, undo ? NULL : GetFileAttributes(program) != 0xFFFFFFFF ? "127.0.0.1" : list[found < 0 ? 0 : found]))) {
         wsprintf(message, "%s\r\n\r\nOnly half done: AOL itself was %s.", problem, undo ? "restored" : "prepared");
         say(window, message);
         return;
     }
     own_path(program);
     if (!SHGetSpecialFolderLocation(window, CSIDL_DESKTOPDIRECTORY, &place)) SHGetPathFromIDList(place, desktop);
-    unlisted = set_servers(folder, desktop, program, list, count);
+    unlisted = set_servers(folder, desktop, program, list, count, encrypted > 0);
     silent = run_sounds(window, folder, undo);
     show_sounds(window, folder);
     if (undo) {
@@ -490,7 +510,11 @@ static void run(HWND window, BOOL undo) {
                            "AOL is ready, but the server does not answer right now. Check the address, and that the server is running.");
     else if (count > 1) wsprintf(message, "AOL is ready. Server %d (%s) is the first that answers.", found + 1, list[found]);
     else lstrcpy(message, "AOL is ready, and the server answers.");
-    if (unlisted) lstrcat(message, "\r\n\r\nOnly one server will be used. "), lstrcat(message, unlisted);
+    if (encrypted == count) lstrcat(message, "\r\n\r\nEncrypted: everything is encrypted on this computer before it leaves.");
+    else lstrcat(message, encrypted ? "\r\n\r\nSome of these servers are NOT encrypted: their certificate is missing."
+                 : "\r\n\r\nNOT encrypted: use this only on a network you trust, or ask the server's owner for the certificate.");
+    if (unlisted) lstrcat(message, encrypted ? "\r\n\r\nAOL cannot connect yet. " : "\r\n\r\nOnly one server will be used. "), lstrcat(message, unlisted);
+    else if (count == 1 && encrypted) lstrcat(message, "\r\n\r\nAlways use Start AOL on the desktop: it does the encryption.");
     else if (count > 1) lstrcat(message, "\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
                                 "You need an account on each of them.");
     lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.");
@@ -499,18 +523,25 @@ static void run(HWND window, BOOL undo) {
     say(window, message);
 }
 
-/* What the copy in AOL's folder does: find a server, then start AOL. */
+/* What the copy in AOL's folder does: find a server, then start AOL, and encrypt for it if it can. */
 static void start_aol(void) {
+    static BYTE cert[MAX_CERT];
     char folder[MAX_PATH], path[MAX_PATH + 32], hosts[MAX_PATH], list[MAX_SERVERS][16], message[400];
     const char *problem = NULL;
+    SOCKET listener = INVALID_SOCKET;
+    size_t size = 0;
     HWND window;
     int count, found;
+    if ((window = FindWindow("AOL Frame25", NULL))) { /* already running, perhaps with its relay */
+        SetForegroundWindow(window);
+        return;
+    }
     own_path(folder)[-1] = 0;
     join(path, folder, SERVERS_FILE);
     count = load_servers(path, list);
     window = CreateDialogParam(GetModuleHandle(NULL), MAKEINTRESOURCE(ID_STARTING), NULL, NULL, 0);
     ShowWindow(window, SW_SHOW);
-    found = find_server(window, ID_STATUS, list, count);
+    found = find_server(window, ID_STATUS, folder, list, count);
     DestroyWindow(window);
     if (found < 0) {
         if (MessageBox(NULL, count ? "None of your servers answers right now. Start AOL anyway?"
@@ -518,7 +549,16 @@ static void start_aol(void) {
                        "Start AOL", MB_YESNO | MB_ICONEXCLAMATION) != IDYES) return;
     } else {
         hosts_path(hosts);
-        problem = change_hosts(hosts, list[found]);
+        cert_path(path, folder, list[found]);
+        if (GetFileAttributes(path) != 0xFFFFFFFF) {
+            if (!relay_certificate(path, cert, &size)) problem = "The server's certificate cannot be read. Run aol7setup again.";
+            else if ((listener = relay_open()) == INVALID_SOCKET) problem = "The encryption could not be started. Restart the computer and try again.";
+            if (problem) { /* never go on without encryption */
+                MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
+                return;
+            }
+        }
+        problem = change_hosts(hosts, size ? "127.0.0.1" : list[found]);
         if (problem) MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
         else if (found) {
             wsprintf(message, "%s does not answer, so AOL will use %s, number %d in your list.\n\n"
@@ -529,6 +569,7 @@ static void start_aol(void) {
     join(path, folder, "\\aol.exe");
     if ((INT_PTR)ShellExecute(NULL, "open", path, NULL, folder, SW_SHOWNORMAL) <= 32)
         MessageBox(NULL, "AOL could not be started.", "Start AOL", MB_ICONEXCLAMATION);
+    else if (size) relay_run(listener, folder, list[found], cert, size);
 }
 
 static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPARAM unused) {

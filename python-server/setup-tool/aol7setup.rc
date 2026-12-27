@@ -17,7 +17,7 @@ BEGIN
     PUSHBUTTON    "U&p", ID_UP, 204, 48, 48, 14
     PUSHBUTTON    "Do&wn", ID_DOWN, 204, 64, 48, 14
     PUSHBUTTON    "&Remove", ID_REMOVE, 204, 80, 48, 14
-    LTEXT         "If you run the relay, use the relay's address instead.", -1, 66, 102, 186, 10
+    LTEXT         "Encrypted if the server's certificate is beside this program.", -1, 66, 102, 186, 10
     AUTOCHECKBOX  "Dial-up &modem sounds (adds 20 seconds)", ID_SOUNDS, 66, 116, 186, 11, WS_TABSTOP
     EDITTEXT      ID_STATUS, 8, 134, 244, 74, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
     DEFPUSHBUTTON "&Set up", ID_SETUP, 88, 215, 50, 14

@@ -1,4 +1,7 @@
 import asyncio
+import contextlib
+import io
+import os
 import shutil
 import socket
 import subprocess
@@ -6,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import fdo
@@ -441,6 +445,36 @@ class MessagingTests(unittest.TestCase):
                 relay.start([(host, port, relay.tls_context(cert))], "127.0.0.1", 0), loop).result(5)
             self.talk(front.sockets[0].getsockname(), hub, folder / "captures")
             loop.call_soon_threadsafe(front.close)
+
+
+class LogTests(unittest.TestCase):
+    def visit(self, folder, log):
+        """What the server prints and writes while a member signs on, sends a broken frame and an error happens."""
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            with Server(("127.0.0.1", 0), log, members=AnyMember()) as server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                phone = Phone(server.server_address, "Ann Example")
+                phone.close()
+                with unittest.mock.patch.object(Link, "feed", side_effect=KeyError("Bob Example")):
+                    with socket.create_connection(server.server_address, 5) as s:
+                        s.sendall(b"x")
+                        s.settimeout(5)
+                        self.assertEqual(s.recv(1), b"")
+                time.sleep(0.2)
+                server.shutdown()
+        return printed.getvalue(), [f for f in folder.rglob("*") if f.is_file()]
+
+    def test_nothing_is_written_down_unless_asked(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
+            printed, files = self.visit(Path(name), None)
+            self.assertRegex(printed, r"^KeyError at \S+:\d+\. Details: run with --log\n$")
+            self.assertEqual(files, [])
+            printed, files = self.visit(Path(name), Path(name) / "log")
+            self.assertIn("Ann Example", printed)
+            self.assertEqual(len(files), 2)
+            if os.name != "nt":
+                self.assertEqual({f.stat().st_mode & 0o777 for f in files} | {files[0].parent.stat().st_mode & 0o777}, {0o600, 0o700})
 
 
 class EncryptionTest(unittest.TestCase):

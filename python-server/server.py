@@ -1,10 +1,13 @@
-"""AOL 7.0 server: brings the P3 link up, answers sign-on, records traffic.
+"""AOL 7.0 server: brings the P3 link up, answers sign-on and what follows.
 
 Screen names and passwords are managed with accounts.py. The client must first have its security handshake turned off (patch_client.py).
 
 AOL itself sends everything unencrypted. For use beyond one trusted network, give
 --cert and --key: the port then speaks TLS only, and each client connects through
-relay.py. Passwords and messages are left out of the captures.
+relay.py.
+
+Nothing about members' activity is written down unless --log is given, for finding problems.
+Passwords and messages are left out of that log too.
 """
 import argparse
 import json
@@ -16,6 +19,7 @@ import ssl
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 
@@ -27,6 +31,7 @@ import names
 import oscar
 import p3
 import pages
+import sealed
 import tunnel
 import web
 import windows
@@ -53,11 +58,17 @@ class Link:
         self.post = post or mail.Mail()
         self.web = pages_from or web.Web()
         self.draft = None        # the message being sent
+        self.relay = False       # True if a relay on the member's PC locks and opens messages: sealed.py
+        self.records = bytearray()
+        self.instant = sealed.Instant(self._to_relay, self._not_sent)
+        self.locked = None       # what the relay gave for the message being sent: Sealed, or why it cannot be sent
+        self.known = set()       # locked messages the relay can already open
         self.visits = 0          # rooms entered so far
         self.heard = deque()     # requests from the chat room and mailbox, from any thread
         self.wake = wake  # called from any thread when flush() has something to send
         self.tunnel = tunnel.Network(self._messaging, self._browser)
-        self.messages = deque()  # (connection, session, bytes for its client, or None to close), from any thread
+        self.messages = deque()  # (connection, session, bytes for its client, or None to close), from any thread;
+        # without a connection, a record for the relay
         self.tries = 0
         self.online = False  # what the client shows; members have a name as well
         self.buf = bytearray()
@@ -69,6 +80,44 @@ class Link:
         self.stream_id = 0
         self.name = None  # screen name, once signed on
         self.saved = None  # names read so far from AOL's own list, while asking for them
+
+    def feed_relay(self, data: bytes) -> bytes:
+        """For a relay that locks mail, in place of feed()."""
+        self.records += data
+        out = b""
+        for kind, body in sealed.records(self.records):
+            if kind == sealed.AOL:
+                out += self.feed(body)
+            elif self.name is None:
+                raise ValueError("not signed on")
+            elif kind == sealed.KEY and len(body) == sealed.PUBLIC_SIZE:
+                self.post.set_key(self.name, body)
+            elif kind == sealed.ASK:
+                out += sealed.record(sealed.KEYS, self._keys(body))
+            elif kind == sealed.MESSAGE:
+                self.locked = sealed.Sealed(body)
+            elif kind == sealed.REFUSE:
+                self.locked = body.decode("latin-1")[:300]
+            elif kind == sealed.INSTANT:
+                self.instant.locked(body, accounts.key(self.name), self.post.get_key(self.name))
+            elif kind == sealed.NOT_INSTANT:
+                self.instant.add(body[:8], body[8:].decode("latin-1")[:300])
+        return out + self.flush()
+
+    def _keys(self, names: bytes) -> bytes:
+        members, out = self._members(), b""
+        for name in names.decode("latin-1").split("\0")[:sealed.MAX_PEOPLE]:
+            if name:
+                public = self.post.get_key(name) if name in members else None
+                out += b"\2" + public if public else b"\1" if name in members else b"\0"
+        return out
+
+    def _locks(self, numbers: list) -> tuple:
+        """What the relay needs for these messages, and which of them are locked for it to open."""
+        locks = self.post.locks(self.name) if self.relay else {}
+        new = [n for n in numbers if n in locks and n not in self.known]
+        self.known.update(new)
+        return b"".join(sealed.record(sealed.HEAD, n.to_bytes(4, "big") + locks[n]) for n in new), locks
 
     def feed(self, data: bytes) -> bytes:
         self.buf += data
@@ -93,8 +142,12 @@ class Link:
 
     def flush(self) -> bytes:
         """What other members caused to be sent by now. Call only from the thread that calls feed()."""
+        out = b""
         while self.messages:
             connection, session, data = self.messages.popleft()
+            if connection is None:
+                out += data  # goes ahead of the packets that the relay needs it for
+                continue
             if connection.session is not session:
                 continue  # left over from an earlier connection
             if data is None:
@@ -102,7 +155,7 @@ class Link:
             else:
                 connection.write(data)
         self.tunnel.tick()
-        return self._chat() + b"".join(self._data(PACKET + tunnel.field(WHOLE_PACKET, p)) for p in self.tunnel.take())
+        return out + self._chat() + b"".join(self._data(PACKET + tunnel.field(WHOLE_PACKET, p)) for p in self.tunnel.take())
 
     def end(self):
         if self.name:
@@ -115,6 +168,14 @@ class Link:
         self.heard.append(payload)
         self.wake()
 
+    def _to_relay(self, record: bytes):
+        """Called from any thread."""
+        self.messages.append((None, None, record))
+        self.wake()
+
+    def _not_sent(self, reason: str):
+        self.tell(b"aT" + windows.page("instant", "Instant Message", f"Your message was not sent. {reason}"))
+
     def _chat(self) -> bytes:
         out = b""
         while self.heard:
@@ -125,7 +186,8 @@ class Link:
         """AOL has opened its messaging connection."""
         queue = self._queue(self.tunnel.messaging)
         self.record({"dir": "note", "type": "messaging", "payload": self.name})
-        return oscar.Session(self.hub, self.name, queue, lambda: queue(None), self.record)
+        return oscar.Session(self.hub, self.name, queue, lambda: queue(None), self.record,
+                             self.instant if self.relay else None)
 
     def _browser(self, connection: tunnel.Tunnel) -> web.Visit:
         """AOL's browser asks for a page."""
@@ -168,7 +230,7 @@ class Link:
         raw = bytes([FLAP, channel]) + self.flap_seq.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
         self.flap_seq = (self.flap_seq + 1) & 0xFFFF
         self._record_sent(f"FLAP{channel}", data, raw)
-        return raw
+        return sealed.record(sealed.AOL, raw) if self.relay else raw
 
     def _reply(self, frame: p3.Frame) -> bytes:
         self.no_crc = self.no_crc or frame.no_crc
@@ -209,7 +271,9 @@ class Link:
                 self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         if token in mail.LISTS:
-            return self._stream(mail.mailbox(self.post.rows(self.name, mail.LISTS[token])), secret=True)
+            rows = self.post.rows(self.name, mail.LISTS[token])
+            heads, locks = self._locks([row[0] for row in rows])
+            return heads + self._stream(mail.mailbox(rows, locks), secret=True)
         if token == mail.SEND:
             return self._send_mail(body)
         if token == mail.CHANGE:
@@ -283,6 +347,9 @@ class Link:
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
                 self.saved = []
                 self.post.join(self.name, self.tell)
+                if self.relay:
+                    self.known.clear()
+                    out += sealed.record(sealed.NAME, self.name.encode("latin-1", "replace"))
                 timer = threading.Timer(MAIL_DELAY, self._waiting_mail, [self.name])
                 timer.daemon = True
                 timer.start()
@@ -353,7 +420,10 @@ class Link:
             self.draft.add(body)
             if not self.draft.finished:
                 return b""
-            self.post.send(self.name, self.draft, self._members())
+            locked, self.locked = self.locked, None
+            if self.relay and not isinstance(locked, sealed.Sealed):
+                raise mail.Refused(locked or "Not sent. The message was not encrypted.")
+            self.post.send(self.name, self.draft, self._members(), locked)
         except mail.Refused as reason:
             self.draft = None
             return self._stream(mail.not_sent(str(reason)))
@@ -370,7 +440,13 @@ class Link:
         if not found:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         self.post.lower_flag(self.name)
-        return self._stream(mail.message(number, found), secret=True)
+        public = self.post.sender_key(number)
+        heads, locks = self._locks([number])
+        if number in locks:
+            heads += sealed.record(sealed.TEXT, number.to_bytes(4, "big") + public + found[5])
+        elif public:
+            found = (*found[:5], sealed.EXPLAIN)
+        return heads + self._stream(mail.message(number, found, number in locks), secret=True)
 
     def _saved_name(self, raw: bytes) -> bytes:
         """The next entry of AOL's list of screen names. Once all are known, add this member."""
@@ -429,7 +505,7 @@ class Link:
         frame = p3.Frame(self.tx, self.rx, kind, payload, no_crc=self.no_crc)
         raw = p3.encode(frame)
         self._record_sent(frame.name, payload, raw)
-        return raw
+        return sealed.record(sealed.AOL, raw) if self.relay else raw
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -440,36 +516,41 @@ class Handler(socketserver.BaseRequestHandler):
             self.request.settimeout(None)
 
     def handle(self):
-        folder = self.server.captures
-        path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.client_address[1]}.jsonl"
+        if not self.server.log:
+            return self.talk(lambda entry: None)
+        path = self.server.log / f"{time.strftime('%Y%m%d-%H%M%S')}-{self.client_address[1]}.jsonl"
         print(f"connect {self.client_address[0]} -> {path}", flush=True)
-        with path.open("a", encoding="utf-8") as log:
+        with open(path, "a", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as log:
 
             def record(entry):
                 log.write(json.dumps({"t": round(time.time(), 3), **entry}) + "\n")
                 log.flush()
                 print(entry["dir"], entry.get("type", ""), entry.get("payload", entry.get("hex", ""))[:64], flush=True)
 
-            self.bell, ring = socket.socketpair()
-            ring.setblocking(False)
-
-            def wake():
-                try:
-                    ring.send(b"!")
-                except OSError:
-                    pass  # it has not heard the earlier rings yet, or is closing
-
-            link = Link(record, self.server.members, self.server.hub, wake, self.server.rooms, self.server.post,
-                        self.server.web)
-            try:
-                self.serve(link)
-            except OSError as error:
-                print(f"connection lost: {error}", flush=True)
-            finally:
-                link.end()
-                self.bell.close()
-                ring.close()
+            self.talk(record)
         print("disconnected", flush=True)
+
+    def talk(self, record):
+        self.bell, ring = socket.socketpair()
+        ring.setblocking(False)
+
+        def wake():
+            try:
+                ring.send(b"!")
+            except OSError:
+                pass  # it has not heard the earlier rings yet, or is closing
+
+        link = Link(record, self.server.members, self.server.hub, wake, self.server.rooms, self.server.post,
+                    self.server.web)
+        link.relay = bool(self.server.tls) and self.request.selected_alpn_protocol() == sealed.PROTOCOL
+        try:
+            self.serve(link)
+        except (OSError, ValueError) as error:
+            record({"dir": "note", "type": "connection lost", "payload": str(error)})
+        finally:
+            link.end()
+            self.bell.close()
+            ring.close()
 
     def serve(self, link: Link):
         while True:
@@ -484,7 +565,7 @@ class Handler(socketserver.BaseRequestHandler):
                 try:
                     if not (data := self.request.recv(4096)):
                         return
-                    reply = link.feed(data)
+                    reply = link.feed_relay(data) if link.relay else link.feed(data)
                 except TimeoutError:
                     pass
             if reply := reply + link.flush():
@@ -499,10 +580,12 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # restart at once; on Windows this would let two servers share a port
 
-    def __init__(self, address, captures: Path, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
+    def __init__(self, address, log: Path = None, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
                  hub: oscar.Hub = None, post: mail.Mail = None, pages_from: web.Web = None):
-        captures.mkdir(parents=True, exist_ok=True)
-        self.captures = captures
+        self.log = log  # folder for a log of each connection, or None
+        if log:
+            log.mkdir(mode=0o700, parents=True, exist_ok=True)
+            log.chmod(0o700)
         self.tls = tls
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
@@ -512,13 +595,19 @@ class Server(socketserver.ThreadingTCPServer):
         super().__init__(address, Handler)
 
     def handle_error(self, request, client_address):
-        print(f"{client_address[0]}: {sys.exc_info()[1]!r}", flush=True)
+        error = sys.exc_info()[1]
+        if self.log:
+            print(f"{client_address[0]}: {error!r}", flush=True)
+        elif not isinstance(error, OSError):  # those are connections that broke off; the rest are mistakes in here
+            where = traceback.extract_tb(error.__traceback__)[-1]
+            print(f"{type(error).__name__} at {Path(where.filename).name}:{where.lineno}. Details: run with --log", flush=True)
 
 
 def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
+    context.set_alpn_protocols([sealed.PROTOCOL])  # for relays that offer it; others connect without
     return context
 
 
@@ -526,7 +615,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this PC only)")
     parser.add_argument("--port", type=int, default=5190)
-    parser.add_argument("--captures", type=Path, default=Path(__file__).with_name("captures"))
+    parser.add_argument("--log", "--captures", type=Path, nargs="?", const=Path(__file__).with_name("captures"), metavar="FOLDER",
+                        help="for finding problems: log who connects and what they do (default folder: captures)")
     parser.add_argument("--accounts", type=Path, default=accounts.FILE, help="accounts file (see accounts.py)")
     parser.add_argument("--buddies", type=Path, default=Path(__file__).with_name("buddies"),
                         help="folder for members' buddy lists")
@@ -542,9 +632,11 @@ def main():
     members = accounts.Accounts(args.accounts)
     if not members.load():
         print("no accounts yet, so nobody can sign on: python accounts.py add NAME", flush=True)
-    with Server((args.host, args.port), args.captures, tls, members, oscar.Hub(args.buddies),
+    with Server((args.host, args.port), args.log, tls, members, oscar.Hub(args.buddies),
                 mail.Mail(args.mail), web.Web(args.web)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
+        if args.log:
+            print(f"logging members' activity to {args.log}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

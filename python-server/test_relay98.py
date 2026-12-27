@@ -1,0 +1,598 @@
+"""Tests the relay for Windows 98 (setup-tool/relay98.c, secure.c, mail98.c, im98.c) on this PC, against the real server.
+
+Needs Windows, and setup-tool/build.bat to have run once: it fetches and builds the encryption libraries.
+"""
+import os
+import shutil
+import socket
+import sqlite3
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import zlib
+from pathlib import Path
+
+import accounts
+import fdo
+import mail
+import oscar
+import p3
+import sealed
+import server
+import tunnel
+from test_tunnel import Caller
+from tunnel import ACK, SYN
+
+TOOL = Path(__file__).with_name("setup-tool")
+OBJECTS = TOOL / "libs" / "obj"
+CLANG = shutil.which("clang") or shutil.which("clang", path=r"C:\Program Files\LLVM\bin")
+HELPERS = sorted(Path(r"C:\Program Files\Microsoft Visual Studio").glob("*/*/VC/Tools/MSVC/*/lib/x86/libcmt.lib"))
+OPENSSL = shutil.which("openssl")
+MAIN = """
+#include <windows.h>
+#include "picotls.h"
+#include "relay98.h"
+void start(void) {
+    static BYTE cert[MAX_CERT];
+    size_t size;
+    if (relay_certificate("server.crt", cert, &size)) relay_run(relay_open(), ".", "127.0.0.1", cert, size);
+    ExitProcess(1);
+}
+"""
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def certificate(folder: Path, name: str):
+    subprocess.run([OPENSSL, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+                    "-subj", "/CN=aol7", "-keyout", folder / f"{name}.key", "-out", folder / f"{name}.crt"],
+                   check=True, capture_output=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+
+
+class Relay:
+    """The relay program with its own folder, as on one PC."""
+
+    def __init__(self, folder: Path, far: int):
+        self.folder, self.port = folder, free_port()
+        folder.mkdir()
+        shutil.copy(folder.parent / "server.crt", folder)
+        (folder / "main.c").write_text(MAIN)
+        libs, cifra = TOOL / "libs" / "picotls", TOOL / "libs" / "picotls" / "deps" / "cifra" / "src"
+        includes = (TOOL / "libc98", TOOL, libs / "include", cifra, libs / "deps" / "micro-ecc", TOOL / "libs" / "mlkem-native" / "mlkem")
+        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "seal", "unpack")]
+        subprocess.run([CLANG, "--target=i686-pc-windows-msvc", "-march=pentium", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
+                        "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST",
+                        "-D__thread=", "-DPTLS_HAVE_LOG=0", "-DPTLS_MINICRYPTO_HAVE_X25519MLKEM768=1", "-DuECC_PLATFORM=uECC_arch_other",
+                        f"-DLOCAL_PORT={self.port}", f"-DSECURE_PORT={far}", *(f"-I{p}" for p in includes),
+                        "-o", folder / "relay.exe", folder / "main.c", *sources, TOOL / "libc98" / "libc98.c", *OBJECTS.glob("*.obj"),
+                        "-lkernel32", "-luser32", "-ladvapi32", "-lwsock32", HELPERS[-1],
+                        "-Xlinker", "/entry:start", "-Xlinker", "/subsystem:console", "-Xlinker", "/safeseh:no"],
+                       check=True, capture_output=True)
+        self.start()
+
+    def start(self):
+        self.process = subprocess.Popen([self.folder / "relay.exe"], cwd=self.folder)
+        time.sleep(0.3)
+
+    def stop(self):
+        self.process.kill()
+        self.process.wait()
+
+
+READY = os.name == "nt" and CLANG and HELPERS and OPENSSL and OBJECTS.exists()
+
+
+@unittest.skipUnless(READY, "needs setup-tool/build.bat to have run")
+class Relay98Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = Path(tempfile.mkdtemp())
+        cls.far = free_port()
+        for name in ("server", "other"):
+            certificate(cls.folder, name)
+        cls.relay = Relay(cls.folder / "pc", cls.far)
+        cls.near = cls.relay.port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.relay.stop()
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    def listen(self, name):
+        """One connection of a server with this certificate; returns what it saw."""
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.folder / f"{name}.crt", self.folder / f"{name}.key")
+        door = socket.create_server(("127.0.0.1", self.far))
+        self.addCleanup(door.close)
+        seen = {}
+
+        def serve():
+            raw, _ = door.accept()
+            try:
+                with context.wrap_socket(raw, server_side=True) as s:
+                    seen.update(version=s.version(), cipher=s.cipher()[0])
+                    while data := s.recv(65536):
+                        s.sendall(data)
+            except OSError as error:
+                seen["error"] = error
+
+        self.thread = threading.Thread(target=serve, daemon=True)
+        self.thread.start()
+        return seen
+
+    def aol(self):
+        s = socket.create_connection(("127.0.0.1", self.near), 5)
+        s.settimeout(15)
+        self.addCleanup(s.close)
+        return s
+
+    def test_everything_arrives_both_ways(self):
+        seen, s, data = self.listen("server"), self.aol(), os.urandom(300000)  # this server knows nothing of locked mail
+        threading.Thread(target=s.sendall, args=(data,), daemon=True).start()
+        got = b""
+        while len(got) < len(data):
+            got += s.recv(65536)
+        self.assertEqual(got, data)
+        self.assertEqual((seen["version"], seen["cipher"]), ("TLSv1.3", "TLS_CHACHA20_POLY1305_SHA256"))
+        s.close()
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())  # the end of AOL's connection reached the server
+
+    def test_another_server_gets_nothing(self):
+        seen, s = self.listen("other"), self.aol()
+        try:
+            s.sendall(b"password")
+            self.assertEqual(s.recv(10), b"")
+        except ConnectionError:
+            pass
+        self.thread.join(5)
+        self.assertIn("error", seen)
+        self.assertNotIn("version", seen)
+
+    def test_server_that_is_gone(self):
+        self.assertEqual(self.aol().recv(10), b"")
+
+    def test_real_server_signs_on(self):
+        members = accounts.Accounts(self.folder / "accounts.json")
+        context = server.tls_context(self.folder / "server.crt", self.folder / "server.key")
+        with server.Server(("127.0.0.1", self.far), self.folder / "captures", context, members) as real:
+            threading.Thread(target=real.serve_forever, daemon=True).start()
+            s = self.aol()
+            s.sendall(bytes.fromhex("2a010000000400000001"))
+            self.assertEqual(s.recv(100)[:2], b"\x2a\x01")
+            s.close()
+            real.shutdown()
+
+
+class Aol:
+    """What AOL says to the relay: FLAP frames like US builds, or P3 frames like UK builds."""
+
+    def __init__(self, port: int, name: str, flap: bool):
+        self.packets = []
+        self.flap, self.buf, self.tx = flap, bytearray(), p3.SEQ_MAX
+        self.s = socket.create_connection(("127.0.0.1", port), 5)
+        self.s.settimeout(20)
+        self.say(b"Dd", *(fdo.atom(fdo.DE_DATA, v) for v in (name.encode(), b"secret1")))
+        while not any(data.startswith(b"\1Welcome") for _, data in self.hear()):
+            pass
+
+    def say(self, token: bytes, *atoms: bytes):
+        self.frame(token + b"\0\0" + b"".join(atoms))
+
+    def frame(self, data: bytes):
+        if self.flap:
+            self.s.sendall(b"\x2a\2\0\0" + len(data).to_bytes(2, "big") + data)
+        else:
+            self.tx = p3.next_seq(self.tx)
+            self.s.sendall(p3.encode(p3.Frame(self.tx, 0x7F, p3.DATA | 0x80, data)))
+
+    def ask(self, token: bytes, *atoms: bytes) -> list:
+        """The atoms of the answer, up to and including the one that ends the hourglass."""
+        self.say(token, *atoms)
+        found = []
+        while (fdo.WAIT_OFF, b"") not in found:
+            found += self.hear()
+        return found
+
+    def hear(self) -> list:
+        while True:
+            if self.flap and len(self.buf) >= 6 and len(self.buf) >= (end := 6 + int.from_bytes(self.buf[4:6], "big")):
+                data, self.buf = bytes(self.buf[6:end]), self.buf[end:]
+            elif not self.flap and (frame := p3.decode(self.buf)) is not None:
+                assert isinstance(frame, p3.Frame) and frame.crc_ok, frame
+                data = frame.payload
+            else:
+                more = self.s.recv(65536)
+                assert more, "connection closed"
+                self.buf += more
+                continue
+            if data[:2] == b"yc":
+                self.packets += [packet for _, packet in tunnel.fields(data[2:])]
+                return []
+            if data[:2] in (b"aT", b"at"):
+                return fdo.decode(data[2 if data[:2] == b"aT" else 6:])
+
+    def send(self, to: list, subject: bytes, body: bytes) -> list:
+        a, packed = fdo.atom, zlib.compress(body)
+        self.say(mail.SEND, a(fdo.START), a(mail.START, b"\0\0\0\1"), a(mail.TYPE, mail.PACKED_TEXT), a(mail.LARGE, bytes(mail.BODY)))
+        for i in range(0, len(packed), 500):
+            self.say(mail.SEND, a(mail.LARGE_PART, packed[i:i + 500]))
+        return self.ask(mail.SEND, a(mail.LARGE_END), a(mail.KIND, b"\0\0"), *(a(mail.ADDRESS, n) for n in to),
+                        a(mail.SUBJECT, subject), a(mail.END), a(fdo.END))
+
+    def list(self, token: bytes) -> list:
+        """[(number, subject), ...]"""
+        atoms = self.ask(token)
+        numbers = [int.from_bytes(d, "big") for k, d in atoms if k == mail.ROW_ID]
+        return list(zip(numbers, [d.rstrip(b"\0") for k, d in atoms if k == mail.ROW_TEXT][1::2]))
+
+    def open(self, number: int) -> tuple:
+        atoms = self.ask(mail.OPEN, fdo.atom(mail.WHICH, number.to_bytes(4, "big")))
+        return dict(atoms)[mail.SUBJECT].rstrip(b"\0"), b"".join(d for k, d in atoms if k == mail.BODY)
+
+
+class Buddy:
+    """The copy of AIM inside AOL: a signed-on Aol with its messaging connection. ``piece`` is the most it puts in a packet."""
+
+    def __init__(self, aol: Aol, piece: int = 536, port: int = 1030):
+        self.aol, self.piece, self.caller, self.windows, self.read = aol, piece, Caller(self, port), [], 0
+        self.caller.send(SYN)
+        self.wait(1)
+        self.stream(b"\x2a\1\0\0\0\5\0\0\0\1x")
+        self.request(1, 2)
+        self.request(1, 0x0E)
+        while not self.answers(1, 0x0F):
+            pass
+
+    def receive(self, packet: bytes):  # what Caller sends
+        self.aol.frame(b"yc" + tunnel.field(0, packet))
+
+    def take(self) -> list:
+        found, self.aol.packets = self.aol.packets, []
+        return found
+
+    def wait(self, size: int):
+        while len(self.caller.got) < size:
+            self.windows += self.aol.hear()
+            self.caller.hear()
+
+    def stream(self, data: bytes):
+        for i in range(0, len(data), self.piece):
+            self.caller.send(ACK, data[i:i + self.piece])
+
+    def request(self, family: int, kind: int, data: bytes = b""):
+        body = bytes([0, family, 0, kind]) + bytes(6) + data
+        self.stream(b"\x2a\2\0\0" + len(body).to_bytes(2, "big") + body)
+
+    def answers(self, *wanted) -> list:
+        """The next frame, if it is of this kind."""
+        self.wait(self.read + 6)
+        self.wait(end := self.read + 6 + int.from_bytes(self.caller.got[self.read + 4:self.read + 6], "big"))
+        body, self.read = self.caller.got[self.read + 6:end], end
+        return [body[10:]] if (body[1], body[3]) == wanted else []
+
+    def say(self, to: str, fields: bytes, cookie: bytes = b"COOKIE00", channel: int = 1):
+        self.request(4, 6, cookie + channel.to_bytes(2, "big") + oscar.text(to) + fields)
+
+    def next(self, *wanted) -> bytes:
+        while not (found := self.answers(*wanted)):
+            pass
+        return found[0]
+
+    def hears(self) -> tuple:
+        """(who, fields) of the next message."""
+        data = self.next(4, 7)
+        name, i = data[11:11 + data[10]], 11 + data[10]
+        for _ in range(int.from_bytes(data[i + 2:i + 4], "big")):
+            i += 4 + int.from_bytes(data[i + 6:i + 8], "big")
+        return name.decode(), data[i + 4:]
+
+
+def im(text: str) -> bytes:
+    return oscar.tlv(2, oscar.words(text))
+
+
+@unittest.skipUnless(READY, "needs setup-tool/build.bat to have run")
+class LockedMailTests(unittest.TestCase):
+    """Two PCs with relays, UK and US, and the real server."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder, cls.far = Path(tempfile.mkdtemp()), free_port()
+        certificate(cls.folder, "server")
+        cls.members = accounts.Accounts(cls.folder / "accounts.json")
+        for name in ("Ann", "Bob Bee", "Cat", "Dan"):
+            cls.members.set(name, "secret1", new=True)
+        cls.relays = [Relay(cls.folder / pc, cls.far) for pc in ("uk", "us")]
+
+    @classmethod
+    def tearDownClass(cls):
+        for relay in cls.relays:
+            relay.stop()
+        shutil.rmtree(cls.folder, ignore_errors=True)
+
+    def setUp(self):
+        self.post = mail.Mail()
+        context = server.tls_context(self.folder / "server.crt", self.folder / "server.key")
+        self.server = server.Server(("127.0.0.1", self.far), self.folder / "captures", context, self.members, post=self.post)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.visitors = []
+
+    def join(self, relay, name, flap):
+        aol = Aol(relay.port, name, flap)
+        self.addCleanup(aol.s.close)
+        for _ in range(100):
+            if self.post.get_key(name):
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(self.post.get_key(name)), sealed.PUBLIC_SIZE)
+        return aol
+
+    def both(self):
+        return self.join(self.relays[0], "Ann", False), self.join(self.relays[1], "Bob Bee", True)
+
+    def stored(self) -> bytes:
+        return "\n".join(self.post.db.iterdump()).encode("latin-1", "replace")
+
+    def assertSent(self, answer):
+        self.assertTrue((mail.DONE, b"") in answer, str(answer)[-300:])
+
+    def test_only_the_receiver_can_read_it(self):
+        ann, bob = self.both()
+        for number, body in enumerate((b"<HTML>meet at noon</HTML>", b"", os.urandom(40000).hex().encode(), b"x" * 255, b"y" * 256), 1):
+            subject = b"Plan %d" % number
+            self.assertSent(ann.send([b"bobbee"], subject, body))
+            for who, box in ((bob, b"m7"), (ann, b"m8")):
+                self.assertEqual(who.list(box)[0], (number, subject))
+                shown = who.open(number)
+                self.assertEqual((shown[0], shown[1].rstrip(b" ")), (subject, body))
+        kept = self.post.db.execute("select subject, body from message").fetchall()
+        self.assertEqual({s for s, _ in kept}, {sealed.SUBJECT})
+        self.assertFalse(any(b"noon" in b or b"xxxx" in b for _, b in kept))
+        self.assertNotIn(b"Plan", self.stored())
+        self.assertNotIn("Plan".encode().hex().upper().encode(), self.stored())
+        for log in (self.folder / "captures").iterdir():
+            self.assertNotIn("Plan".encode().hex(), log.read_text())
+
+    def test_other_direction_and_reading_after_a_restart(self):
+        ann, bob = self.both()
+        self.assertSent(bob.send([b"Ann", b"Bob Bee"], b"  two   words ", b"hello"))
+        self.assertEqual(ann.list(b"m7"), [(1, b"two words")])
+        ann.s.close()
+        self.relays[0].stop()
+        self.relays[0].start()
+        ann = self.join(self.relays[0], "Ann", False)
+        self.assertEqual(ann.open(1), (b"two words", b"hello".ljust(256)))
+        self.assertEqual(bob.open(1)[1].rstrip(), b"hello")
+
+    def test_refused_without_a_key_or_member(self):
+        ann, _ = self.both()
+        for to, why in ((b"Cat", b"no mail key yet"), (b"Zed", b"no member here called zed")):
+            answer = ann.send([to], b"s", b"secret words")
+            self.assertIn(why, dict(answer)[mail.PROBLEM])
+        self.assertEqual(ann.list(b"m8"), [])
+
+    def test_mail_that_was_not_encrypted_says_so(self):
+        ann, _ = self.both()
+        draft = mail.Draft()
+        draft.add(fdo.stream(fdo.atom(mail.KIND, b"\0\0"), fdo.atom(mail.ADDRESS, b"Ann"), fdo.atom(mail.SUBJECT, b"open"),
+                             fdo.atom(mail.BODY, b"plain " * 100), fdo.atom(mail.END)))
+        self.post.send("Dan", draft, server.Link._members(self.server))
+        subject, body = ann.open(1)
+        self.assertEqual(subject, b"open")
+        self.assertRegex(body, rb"^<B>\[Not encrypted: [^<]*</B><BR><BR>(plain ){100}$")
+
+    def test_changed_mail_is_not_shown(self):
+        ann, bob = self.both()
+        for i in range(3):
+            self.assertSent(ann.send([b"Bob Bee"], b"s%d" % i, b"words %d" % i))
+        with self.post.lock, self.post.db:
+            text = self.post.db.execute("select body from message where id=1").fetchone()[0]
+            self.post.db.execute("update message set body=? where id=1", (bytes([text[0] ^ 1]) + text[1:],))
+            head, box = (self.post.db.execute(q).fetchone()[0] for q in
+                         ("select head from sealed where message=3", "select box from lock where message=3 and owner='bobbee'"))
+            self.post.db.execute("update sealed set head=? where message=2", (head,))  # another message's subject
+        self.assertEqual([s for _, s in bob.list(b"m7")], [b"s2", b"(Locked with another key)", b"s0"])
+        for number in (1, 2):
+            self.assertIn(b"locked with a key that is not on this computer", bob.open(number)[1])
+        self.assertEqual(bob.open(3)[1].rstrip(), b"words 2")
+
+    def test_owner_who_swaps_a_key_is_noticed(self):
+        ann, bob = self.both()
+        self.assertSent(ann.send([b"Bob Bee"], b"first", b"one"))
+        bob.open(1)
+        real = self.post.get_key("Bob Bee")
+        self.post.set_key("Bob Bee", self.post.get_key("Ann"))
+        self.assertIn(b"has changed", dict(ann.send([b"Bob Bee"], b"s", b"two"))[mail.PROBLEM])
+        self.post.set_key("Bob Bee", real)
+        cat = self.join(self.relays[0], "Cat", False)  # somebody else, whom the server calls Ann
+        self.assertSent(cat.send([b"Bob Bee"], b"s", b"I am Ann"))
+        with self.post.lock, self.post.db:
+            self.post.db.execute("update message set sender='Ann' where id=2")
+        self.assertRegex(bob.open(2)[1], rb"^<B>\[Warning: .*I am Ann")
+        codes = (self.relays[1].folder / "mailkeys" / "codes.txt").read_text()
+        self.assertRegex(codes, r"bobbee +(\d{5} ){5}\d{5}   \(you\)")
+        self.assertRegex(codes, r"\nann +(\d{5} ){5}\d{5}")
+
+    def test_owner_who_swaps_part_of_a_key_before_the_first_mail(self):
+        ann, bob = self.both()
+        self.assertSent(ann.send([b"Bob Bee"], b"first", b"hello"))
+        real = self.post.sender_key(1)
+        codes = self.relays[1].folder / "mailkeys" / "codes.txt"
+        before = codes.read_text()
+        for at in (100, 1183, 1200):  # twice the ML-KEM part, once the X25519 part
+            with self.post.lock, self.post.db:
+                self.post.db.execute("update sealed set sender_key=?", (real[:at] + bytes([real[at] ^ 1]) + real[at + 1:],))
+            self.assertIn(b"locked with a key that is not on this computer", bob.open(1)[1])
+            self.assertEqual(codes.read_text(), before)  # the false key was not remembered
+        with self.post.lock, self.post.db:
+            self.post.db.execute("update sealed set sender_key=?", (real,))
+        self.assertEqual(bob.open(1)[1].rstrip(), b"hello")
+
+    def test_without_the_relay_it_stays_locked(self):
+        ann, _ = self.both()
+        self.assertSent(ann.send([b"Bob Bee"], b"s", b"words"))
+        link = server.Link(members=self.members, post=self.post)
+        link.name = "Bob Bee"
+        self.assertIn(b"(Encrypted)", link._token(b"m7", b"", b""))
+        shown = link._open_mail(fdo.stream(fdo.atom(mail.WHICH, b"\0\0\0\1")))
+        self.assertIn(b"Sign on with Start AOL", shown.replace(b"\r", b""))
+        self.assertNotIn(b"words", shown)
+
+    # instant messages
+
+    def talkers(self, pieces=(536, 536)):
+        ann, bob = self.both()
+        return Buddy(ann, pieces[0]), Buddy(bob, pieces[1])
+
+    def spy(self) -> list:
+        """What the server itself sees of AOL's messages."""
+        seen, handler = [], oscar.Session.on_04_06
+        self.addCleanup(setattr, oscar.Session, "on_04_06", handler)
+
+        def on_04_06(session, data, request):
+            seen.append(data)
+            handler(session, data, request)
+
+        oscar.Session.on_04_06 = on_04_06
+        return seen
+
+    def test_instant_messages_are_locked(self):
+        for pieces in ((536, 1400), (1, 7), (37, 536)):
+            with self.subTest(pieces=pieces):
+                seen = self.spy()
+                ann, bob = self.talkers(pieces)
+                for i, text in enumerate(("meet at noon", "", "noon " * min(1200, 30 * min(pieces)), "x")):
+                    cookie = b"%08d" % i
+                    ann.say("Bob Bee", im(text), cookie)
+                    self.assertEqual(bob.hears(), ("Ann", im(text)))
+                    bob.say("a n N", im(text + " noon?") + oscar.tlv(4, b""), cookie)  # an away message's answer has field 4
+                    self.assertEqual(ann.hears(), ("Bob Bee", im(text + " noon?") + oscar.tlv(4, b"")))
+                self.assertEqual(len(seen), 8)
+                self.assertFalse(any(b"noon" in data for data in seen))
+                ann.aol.s.close()
+                bob.aol.s.close()
+                time.sleep(0.3)
+
+    def test_two_at_once_and_receipts(self):
+        ann, bob = self.talkers()
+        frames = b""
+        for i in range(3):
+            body = b"\0\4\0\6" + bytes(6) + b"%08d" % i + b"\0\1" + oscar.text("Bob Bee") + im(f"number {i}") + oscar.tlv(3, b"")
+            frames += b"\x2a\2\0\0" + len(body).to_bytes(2, "big") + body
+        ann.stream(frames)
+        self.assertEqual([bob.hears()[1] for _ in range(3)], [im(f"number {i}") for i in range(3)])
+        self.assertEqual([ann.next(4, 0x0C)[:8] for _ in range(3)], [b"%08d" % i for i in range(3)])
+
+    def test_invitations_are_locked_too(self):
+        seen = self.spy()
+        ann, bob = self.talkers()
+        ann.say("Bob Bee", oscar.tlv(5, b"join my secret room"), channel=2)
+        self.assertEqual(bob.hears()[1], oscar.tlv(5, b"join my secret room"))
+        self.assertNotIn(b"secret", seen[0])
+
+    def test_packets_that_come_twice(self):
+        seen = self.spy()
+        ann, bob = self.talkers()
+        start = ann.caller.seq
+        ann.say("Bob Bee", im("once only"))
+        ann.caller.seq = start
+        ann.say("Bob Bee", im("once only"))  # AOL did not hear the answer
+        self.assertEqual(bob.hears()[1], im("once only"))
+        self.assertEqual(len(seen), 1)
+        read, bob.caller.window = bob.read, 0  # Bob's PC loses the first copy
+        ann.say("Bob Bee", im("heard again"), b"COOKIE01")
+        time.sleep(0.3)
+        bob.caller.window = 8192
+        packets = []
+        while not packets:  # the server tries again after 3 seconds
+            bob.caller.send(ACK)
+            bob.aol.hear()
+            packets = [tunnel.read(p) for p in bob.take()]
+            packets = [p for p in packets if p[6]]
+        while not (again := [p for p in (tunnel.read(p) for p in bob.take()) if p[6]]):
+            bob.aol.hear()
+        self.assertEqual((packets[0][2], packets[0][6]), (again[0][2], again[0][6]))
+        self.assertIn(im("heard again"), again[0][6])
+        self.assertEqual(read, bob.read)
+
+    def test_instant_message_refused_without_a_key(self):
+        seen = self.spy()
+        ann, _ = self.talkers()
+        for to, why in (("Cat", b"cat has no key yet"), ("Zed", b"no member here called zed")):
+            ann.windows.clear()
+            ann.say(to, im("secret words"))
+            self.assertEqual(ann.next(4, 1), b"\0\5")
+            while not any(why in data for _, data in ann.windows):
+                ann.windows += ann.aol.hear()
+        self.assertFalse(any(b"secret" in data for data in seen))
+
+    def without_relay(self, name):
+        """A member who connects without encryption, straight to the messaging part."""
+        got, hub = [], self.server.hub
+        session = oscar.Session(hub, name, got.append)
+        session.feed(b"\x2a\1\0\0\0\0")
+        session.ready = True
+        return session, got
+
+    def test_with_someone_who_has_no_relay(self):
+        ann, _ = self.talkers()
+        dan, got = self.without_relay("Dan")
+        for raw, shown in ((oscar.words("<HTML>hi</HTML>"), "<HTML>hi</HTML>"),
+                           (bytes.fromhex("050100020101 0101000a 00020000") + "hé☺".encode("utf-16-be"), "hé&#9786;")):
+            dan.on_04_06(b"COOKIE00\0\1" + oscar.text("Ann") + oscar.tlv(2, raw), 0)
+            self.assertEqual(ann.hears(), ("Dan", im("<B>[Not encrypted]</B> " + shown)))
+        self.members_key("Dan")
+        ann.say("Dan", im("private"))
+        for _ in range(100):
+            if any(b"(Encrypted)" in data for data in got):
+                break
+            time.sleep(0.05)
+        self.assertIn(b"(Encrypted)", b"".join(got))
+        self.assertNotIn(b"private", b"".join(got))
+
+    def members_key(self, name):
+        self.post.set_key(name, self.post.get_key("Ann"))
+
+    def test_server_that_cheats(self):
+        ann, bob = self.talkers()
+        target = self.server.hub.sessions["bobbee"]
+
+        def push(cookie, fields, channel=1):  # words the server made up, or passed on in another way
+            target.snac(4, 7, cookie + channel.to_bytes(2, "big") + self.server.hub.sessions["ann"].info() + fields)
+            return bob.hears()[1]
+
+        self.assertNotIn(b"I am Ann", push(b"FAKE0000", im("I am Ann")))
+        self.assertNotIn(b"I am Ann", push(b"FAKE0001", im("<B>[Not encrypted}</B> I am Ann")))
+        self.assertNotIn(b"I am Ann", push(b"FAKE0002", oscar.tlv(5, b"I am Ann"), 2))
+        self.assertEqual(push(b"FAKE0003", im("<B>[Not encrypted]</B> I am Ann")), im("<B>[Not encrypted]</B> I am Ann"))
+        records, give = [], target.instant.give
+        target.instant.give = records.append
+        ann.say("Bob Bee", im("the real words, long enough to be replaced by a notice"))
+        blank = bob.hears()[1]
+        self.assertNotIn(b"real", blank)
+        size = len(im("the real words, long enough to be replaced by a notice"))
+        for change in (lambda r: r[:-1] + bytes([r[-1] ^ 1]),          # the text
+                       lambda r: r[:100] + bytes([r[100] ^ 1]) + r[101:],  # the sender's key
+                       lambda r: r[:5] + b"COOKIE99" + r[13:]):        # another message's place
+            changed = change(records[0])
+            give(changed)
+            shown = push(changed[5:13], bytes(size))
+            self.assertEqual(len(shown), size)
+            self.assertNotIn(b"real", shown)
+            self.assertIn(b"could not be unlocked", shown)
+        give(records[0])
+        self.assertIn(b"the real words", push(b"COOKIE00", bytes(size)))
+
+
+if __name__ == "__main__":
+    unittest.main()

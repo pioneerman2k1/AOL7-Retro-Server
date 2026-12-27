@@ -7,3 +7,6 @@ buddies/
 setup-tool/*.exe
 setup-tool/*.res
 mail.db*
+setup-tool/libs/
+setup-tool/*.o
+setup-tool/libc98/*.o

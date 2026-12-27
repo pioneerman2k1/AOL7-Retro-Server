@@ -108,9 +108,9 @@ class SetupToolTests(unittest.TestCase):
             self.assertEqual(self.servers(bad), expected, bad[:30])
         self.assertEqual(len(self.servers(b"".join(b"192.0.2.%d\n" % i for i in range(8)))), 8)
 
-    def keep(self, *addresses):
+    def keep(self, *addresses, encrypted=False):
         found = ((ctypes.c_char * 16) * 8)(*((ctypes.c_char * 16)(*a) for a in addresses))
-        return self.tool.set_servers(os.fsencode(self.aol), os.fsencode(self.desktop), os.fsencode(self.program), found, len(addresses))
+        return self.tool.set_servers(os.fsencode(self.aol), os.fsencode(self.desktop), os.fsencode(self.program), found, len(addresses), encrypted)
 
     def test_starter_comes_and_goes_with_the_list(self):
         self.desktop, self.program = self.aol / "desktop", self.aol / "setup.exe"
@@ -131,6 +131,21 @@ class SetupToolTests(unittest.TestCase):
         link.write_bytes(b"the player's own")
         self.assertIsNone(self.keep())
         self.assertTrue(link.exists())
+
+    def test_encrypted_server_needs_the_starter(self):
+        self.desktop, self.program = self.aol / "desktop", self.aol / "setup.exe"
+        self.desktop.mkdir()
+        self.program.write_bytes(b"program")
+        before = self.contents()
+        self.assertIsNone(self.keep(b"192.0.2.10", encrypted=True))
+        for _ in range(2):  # again over the read-only copy a CD leaves
+            (self.aol / "aol7start.exe").chmod(0o444)
+            self.assertIsNone(self.keep(b"192.0.2.10", encrypted=True))
+        (self.aol / "aol7start.exe").chmod(0o444)
+        self.assertTrue((self.desktop / "Start AOL.lnk").exists() and (self.aol / "aol7start.exe").exists())
+        (self.aol / "192.0.2.10.crt").write_bytes(b"certificate")
+        self.assertIsNone(self.keep())
+        self.assertEqual(self.contents(), before)
 
     def test_hosts_file_that_is_right_is_not_written(self):
         after = self.change(b"127.0.0.1 localhost\r\n", b"192.0.2.10")

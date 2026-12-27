@@ -12,16 +12,17 @@ chat rooms and mail work** between the two builds, and **web pages** open in AOL
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
-- `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption.
+- `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption on a modern PC.
 - `names.py`: the list of screen names AOL offers at sign-on.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `chat.py`: chat rooms.
-- `mail.py`: mail between members, kept in `mail.db` (SQLite).
+- `mail.py`: mail between members, kept in `mail.db` (SQLite). `sealed.py`: the server's part in locked messages.
 - `tunnel.py`: the private network inside the connection that messaging and the browser use.
 - `web.py`: the web proxy for AOL's browser.
 - `server.py`: the server.
 - `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
+  Its copy in AOL's folder is also the relay on the old PC, see Encryption on Windows 98.
 
 Two framings, chosen by the client after the FLAP hello:
 - UK 4114.540 switches to P3 (steps 2-3 below).
@@ -168,7 +169,32 @@ The session is then unencrypted, hence relay.py. Restoring AOL's own scheme woul
 replacing the AOL certificates stored (scrambled) in sec.cct and rebuilding its custom
 handshake, to end up with ciphers from around 2000. Not worth it.
 
+## Encryption on Windows 98
+`relay98.c` listens on 127.0.0.1:5190, where the hosts file sends AOL, and speaks TLS 1.3 to the server.
+- `secure.c`: TLS by [picotls](https://github.com/h2o/picotls) with its small built-in ciphers. Only
+  ChaCha20-Poly1305 (fast without special instructions, no tables that leak timing), key exchange X25519MLKEM768,
+  or X25519 with servers before OpenSSL 3.5. The certificate must be the given one, byte for byte.
+- `libc98`: the few C functions the libraries need, so there is no C runtime to install. Windows 98's random
+  numbers are mixed with timers, mouse and memory state, more of it with everything AOL sends.
+- `seal.c`: how a mail is locked, described at its top. `mail98.c`: finds mail in AOL's traffic, and the records
+  exchanged with the server. The protocol name `aol7-private` in the TLS handshake turns this on; other clients see
+  "(Encrypted)" instead.
+- A relay never sends a mail readable: only atoms on a list (addresses, start, end) pass, the rest is locked or dropped.
+- `im98.c`: instant messages. They sit in TCP packets inside AOL's connection, which must keep their size. So the relay
+  blanks the words there and sends them locked just before; the other relay puts them back in the same place.
+  Packets that come again are blanked or repeated from memory, and anything damaged is blanked. Field types and
+  sizes stay readable, so the server sees how long a message is.
+- An instant message fits only its own number and channel. The server can still hold one back, or show it twice.
+- Every locked message names the sender's whole key (version 2 in `seal.c`), so the server cannot pass off part of another
+  key as theirs, not even the first time two people write. Version 1 did not, and is no longer opened.
+- An unlocked message is shown only if it starts with the exact words "[Not encrypted]", which the server adds.
+- Tested on Windows 98 with both builds: sign-on, locked mail and instant messages both ways. The recorded traffic (mail)
+  and the running server's memory (instant messages) held no readable words.
+- Opening a mail in a list costs one key operation each, so a full mailbox may take a while on a slow PC.
+
 ## Next
+- Chat rooms could be locked too, but everyone in the room needs the key, and it must change when people come and go.
+- Profiles and away messages are readable by the server.
 - The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
   both kinds (2001 and today's); fetching them was tested apart from it.
 - Chat: no profile or private message from the list of people yet.

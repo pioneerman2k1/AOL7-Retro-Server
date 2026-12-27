@@ -11,7 +11,7 @@ Replace anything in `<angle brackets>` with your own details.
 | Placeholder | Meaning | Example |
 |---|---|---|
 | `<server address>` | IP address of the computer running the server | `192.0.2.10` |
-| `<relay address>` | IP address of the PC running the relay (step 6 only) | `192.0.2.20` |
+| `<relay address>` | IP address of the PC running `relay.py`, if you use it (step 6) | `192.0.2.20` |
 | `<screen name>` | 3 to 16 letters, numbers or spaces | `Retro Fan` |
 
 On Windows, type `python`. On Mac and Linux it may be `python3`.
@@ -42,8 +42,9 @@ handshake turned off (one byte in one of its files), and your server's address i
 AOL's. A small program does both, on the old computer itself.
 
 **Get the program.** Run `setup-tool\build.bat` on a Windows PC with
-[LLVM](https://llvm.org), Python and Visual Studio's C++ tools. It makes `aol7setup.exe`, a single
-small file that also runs on Windows 98. To save people typing, put a text file named
+[LLVM](https://llvm.org), Python, git and Visual Studio's C++ tools. The first time it fetches the encryption
+libraries. It makes `aol7setup.exe`, a single
+small file that also runs on Windows 98. If you give it to others, add `licenses.txt`. To save people typing, put a text file named
 `server.txt` with only your server's address in it next to the program (or several, one per
 line, first choice first).
 
@@ -110,8 +111,8 @@ server only, never to or from the internet, and cannot carry files yet. The mail
 when there is something new. Mail you have read moves to Old Mail when you sign off. **Unsend**
 takes a message back while nobody has read it. A mailbox holds 500 messages.
 
-Mail is kept in `mail.db`, next to the server, **readable by whoever runs the server**. Tell your
-members so. Copy that file while the server is stopped to back it up.
+Mail is kept in `mail.db`, next to the server, **readable by whoever runs the server** unless it was
+encrypted (step 6). Tell your members so. Copy that file while the server is stopped to back it up.
 
 **The web.** Off until you choose where pages come from, by adding one of these when you start the server:
 
@@ -129,10 +130,10 @@ Whoever runs the server could read what passes through, so members should not ty
 
 ## 6. Encrypt it (needed beyond a network you trust)
 
-AOL sends everything readable, passwords included. `relay.py` runs on a modern computer
-next to the old one and encrypts the rest of the way.
+AOL sends everything readable, passwords included. The setup program can encrypt it **on the
+old computer itself**, so nothing readable ever leaves it.
 
-On the server, make a certificate once (`openssl` comes with Git for Windows, Mac and
+**On the server,** make a certificate once (`openssl` comes with Git for Windows, Mac and
 most Linux systems):
 
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=aol7 -keyout server.key -out server.crt
@@ -141,25 +142,50 @@ Start the server with it:
 
     python server.py --host <server address> --port 5191 --cert server.crt --key server.key
 
-Give each person `server.crt`. **Never share `server.key`.** On the modern computer next
-to the old one, they run:
+**For each person,** put `server.crt` in the same folder as `aol7setup.exe`. With several servers,
+name each certificate after its server: `<server address>.crt`. **Never share `server.key`.** Give out the
+certificate in a way you trust: it is how AOL's computer recognizes your server, and it accepts no other.
+
+**On the old computer,** close AOL, run `aol7setup.exe` and click **Set up**. It says "Encrypted" when the
+certificate was used. From then on always start AOL with **Start AOL** on the desktop: it does the
+encryption, and ends when AOL is closed.
+
+Only port 5191 is encrypted. Do not open port 5190 to the internet.
+
+### Mail and instant messages the server cannot read
+
+People set up this way also get encrypted mail and instant messages, with nothing to click. The words are
+locked on the sender's computer and opened on the receiver's. Whoever runs the server sees who writes to
+whom, when, and how much, but not the words.
+
+- **Everyone needs it.** A message to someone who never signed on this way is refused, not sent readable. One
+  from someone who does not have it starts with "Not encrypted".
+- **Keep a copy of your key.** It is made at the first sign-on and kept in the folder `mailkeys` in AOL's folder.
+  Without it, mail you received can never be read again, by anyone. Copy the folder to a floppy or CD, and
+  to a new computer before the first sign-on there. Undo in the setup program leaves it alone.
+- **Compare codes once.** A dishonest server could hand out a false key. `codes.txt` in `mailkeys` lists a code
+  for you and everyone you have written to: read them to each other by phone. You are warned if a person's key changes later.
+
+What it does not do:
+
+- Chat rooms, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
+- Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
+- Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
+  not trust your life to it. A server changed by a dishonest owner could also show members a false window.
+
+### Without the setup program's encryption
+
+`relay.py` does the encryption on a modern computer next to the old one instead. The stretch between the
+two is readable, and so is mail on the server.
 
     python relay.py <server address> --cert server.crt --listen <relay address>
 
-The relay also takes several servers, first choice first, and picks one at each sign-on.
-Give their certificates in the same order:
+It also takes several servers, first choice first, and picks one at each sign-on. Give their certificates
+in the same order:
 
     python relay.py <server address> <second server> --cert server.crt second.crt --listen <relay address>
 
-With the relay, make the list there and enter only `<relay address>` on the old computer: the
-relay itself always answers.
-
-Instant messages, chat and mail take the same encrypted way. The server can read them, so tell people
-whose server it is.
-
-On the old computer, run the setup program again with `<relay address>` instead of
-`<server address>`.
-Do not open port 5190 to the internet; only 5191 is encrypted.
+On the old computer, run the setup program without a certificate beside it, with `<relay address>` as the only server.
 
 ## Make it yours
 
@@ -175,8 +201,13 @@ without a restart. `welcome.txt` opens at sign-on.
 | Stuck at "Checking password", then disconnected | AOL is not prepared: run the setup program (step 4) |
 | The setup program says "Close AOL" but it is closed | On newer Windows, right-click the program and choose Run as administrator |
 | "do not match an account" | Check `python accounts.py list`. After 10 wrong tries a name is refused for 15 minutes |
-| Signed on, but no Buddy List and Send does nothing | Wait 10 seconds. Then look in the newest file in `captures` for "no messaging"; restart the old computer and sign on again |
+| Signed on, but no Buddy List and Send does nothing | Wait 10 seconds. If it stays that way, restart the old computer and sign on again |
 | AOL freezes after the server was stopped | End AOL with Ctrl+Alt+Del and open it again |
 
-`captures` holds a log of each connection, without passwords. It does include keywords and
-anything else typed, so look through it before sharing it.
+The server writes down nothing about who connects or what they do. To find a problem, start it with `--log`, repeat the
+problem, stop it, and start it again without. The folder `captures` then holds a log of each connection, and a line for each
+event is printed (on Linux the system may keep those: `journalctl`). There are no passwords and no text of mail, instant messages
+or chat in it, but it shows who was on and when, who wrote to whom, keywords and
+anything else typed. Look through it before sharing it, and delete it afterwards.
+
+What the server always keeps: accounts, buddy lists, and mail with its sender, receivers and time, which Status and Unsend need.

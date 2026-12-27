@@ -2,7 +2,7 @@
 
 AOL's own windows do the work: its mail module (MIP.TOL) fills the mailbox from the
 atoms of group 9 and opens messages from those of group 17. Nothing goes to or comes
-from the internet.
+from the internet. Messages that a member's relay has locked are kept as they are (sealed.py).
 """
 import sqlite3
 import threading
@@ -11,6 +11,7 @@ import zlib
 from pathlib import Path
 
 import fdo
+import sealed
 from accounts import key
 
 FILE = Path(__file__).with_name("mail.db")
@@ -126,12 +127,40 @@ class Mail:
                                                 copies text, subject text, sent integer, body blob);
             create table if not exists box (owner text, message integer, list text, read integer default 0,
                                             primary key (owner, message, list));
+            create table if not exists member_key (owner text primary key, key blob);
+            create table if not exists sealed (message integer primary key, head blob, sender_key blob);
+            create table if not exists lock (message integer, owner text, box blob, primary key (message, owner));
+            create trigger if not exists unseal after delete on message begin
+                delete from sealed where message = old.id;
+                delete from lock where message = old.id;
+            end;
         """)
 
     def __del__(self):
         self.db.close()
 
-    def send(self, sender: str, draft: Draft, members: dict) -> list:
+    def set_key(self, owner: str, public: bytes):
+        with self.lock, self.db:
+            self.db.execute("replace into member_key values (?,?)", (key(owner), public))
+
+    def get_key(self, owner: str):
+        with self.lock:
+            found = self.db.execute("select key from member_key where owner=?", (key(owner),)).fetchone()
+        return found and found[0]
+
+    def locks(self, owner: str) -> dict:
+        """What this member needs to open locked messages: {number: head and box}."""
+        with self.lock:
+            return {n: head + box for n, head, box in self.db.execute(
+                "select sealed.message, head, lock.box from sealed join lock on lock.message = sealed.message where owner=?", (key(owner),))}
+
+    def sender_key(self, number: int):
+        """The key of whoever wrote a locked message, or None if it is not locked."""
+        with self.lock:
+            found = self.db.execute("select sender_key from sealed where message=?", (number,)).fetchone()
+        return found and found[0]
+
+    def send(self, sender: str, draft: Draft, members: dict, locked: sealed.Sealed = None) -> list:
         """Deliver a message. ``members`` maps account keys to screen names. Returns the receivers' keys."""
         if draft.has_file:
             raise Refused("Not sent. Files cannot be attached on this server. Remove the file and send again.")
@@ -145,12 +174,19 @@ class Mail:
             raise Refused("Not sent. There is no member here called " + ", ".join(unknown)[:200] + ".")
         shown = [", ".join(members[key(n)] for n in draft.people[kind]) for kind in (TO, CC)]
         receivers = list(dict.fromkeys(key(name) for name in wanted))
+        own_key = self.get_key(sender)
+        if locked and (not own_key or set(locked.boxes) != {*receivers, key(sender)}):
+            raise Refused("Not sent. The encrypted message is not complete. Please try again.")
         with self.lock, self.db:
             for owner in dict.fromkeys([*receivers, key(sender)]):
                 if self.db.execute("select count(*) from box where owner=?", (owner,)).fetchone()[0] >= MAX_BOX:
                     raise Refused(f"Not sent. The mailbox of {members.get(owner, sender)} is full.")
             message = self.db.execute("insert into message (sender, recipients, copies, subject, sent, body) values (?,?,?,?,?,?)",
-                                      (sender, *shown, draft.subject, now(), draft.body)).lastrowid
+                                      (sender, *shown, sealed.SUBJECT if locked else draft.subject, now(),
+                                       locked.text if locked else draft.body)).lastrowid
+            if locked:
+                self.db.execute("insert into sealed values (?,?,?)", (message, locked.head, own_key))
+                self.db.executemany("insert into lock values (?,?,?)", [(message, owner, box) for owner, box in locked.boxes.items()])
             self.db.executemany("insert into box (owner, message, list) values (?,?,?)",
                                 [(owner, message, "new") for owner in receivers] + [(key(sender), message, "sent")])
         for owner in receivers:
@@ -255,18 +291,19 @@ def notice(unread: bool) -> bytes:
     return fdo.stream(*atoms, *([fdo.atom(PLAY, b"You've Got Mail")] if unread else []))
 
 
-def mailbox(rows: list) -> bytes:
-    """The answer to a request for one of the three lists."""
+def mailbox(rows: list, marked=()) -> bytes:
+    """The answer to a request for one of the three lists. The relay fills in the subjects of ``marked`` messages."""
     a = fdo.atom
     atoms = [a(LIST)]
     for number, sent, who, subject, read in rows:
         atoms += [a(ROW, b"\0"), a(ROW_ID, number.to_bytes(4, "big")), a(ROW_FLAGS, bytes([bool(read)])),
                   a(ROW_DATE, DAY_ONLY + _date(sent)), a(ROW_TAB), a(ROW_TEXT, _bytes(who[:60]) + b"\0"), a(ROW_TAB),
-                  a(ROW_TEXT, _bytes(subject[:100]) + b"\0"), a(ROW_END)]
+                  a(ROW_TEXT, sealed.mark(number) if number in marked else _bytes(subject[:100]) + b"\0"), a(ROW_END)]
     return fdo.stream(*atoms, a(LIST_END), a(fdo.WAIT_OFF))
 
 
-def message(number: int, found: tuple) -> bytes:
+def message(number: int, found: tuple, marked: bool = False) -> bytes:
+    """Opens a message. The relay fills in the subject and text of a ``marked`` one."""
     sender, to, copies, subject, sent, body = found
     a = fdo.atom
     atoms = [a(START, bytes(4)), a(ID, number.to_bytes(4, "big")), a(DATE, _date(sent)),
@@ -275,9 +312,9 @@ def message(number: int, found: tuple) -> bytes:
         if names:
             atoms.append(a(KIND, bytes([0, kind])))
             atoms += [a(ADDRESS, _bytes(name) + b"\0") for name in names.split(", ")]
-    atoms.append(a(SUBJECT, _bytes(subject or "(No Subject)") + b"\0"))
-    for i in range(0, len(body), CHUNK):
-        atoms += [a(TYPE, TEXT), a(BODY, body[i:i + CHUNK])]
+    atoms.append(a(SUBJECT, sealed.mark(number) if marked else _bytes(subject or "(No Subject)") + b"\0"))
+    for piece in sealed.marks(number, body) if marked else [body[i:i + CHUNK] for i in range(0, len(body), CHUNK)]:
+        atoms += [a(TYPE, TEXT), a(BODY, piece)]
     return fdo.stream(*atoms, a(END), a(fdo.WAIT_OFF))
 
 

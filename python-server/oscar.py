@@ -21,7 +21,7 @@ MAX_ITEMS, MAX_ITEM, MAX_MESSAGE, MAX_PROFILE = 1000, 1024, 8000, 4096
 MAX_BUFFER = 70000  # one full FLAP frame
 BUDDY, DENY, MODE = 0, 3, 4  # kinds of list items
 PERMIT = 2
-NOT_ONLINE, NOT_SUPPORTED, TOO_LONG = 4, 8, 0x0A  # error codes
+NOT_ONLINE, NOT_SENT, NOT_SUPPORTED, TOO_LONG = 4, 5, 8, 0x0A  # error codes
 MEMBER, AWAY = 0x04, 0x20  # who someone is: without MEMBER, AOL warns of "an Internet user"
 ALLOW_ALL, BLOCK_ALL, ONLY_PERMITTED, NOT_DENIED, ONLY_BUDDIES = 1, 2, 3, 4, 5  # privacy settings
 
@@ -52,6 +52,27 @@ def read_names(data: bytes) -> list:
         names.append(data[1:1 + data[0]].decode("latin-1"))
         data = data[1 + data[0]:]
     return names
+
+
+NOT_LOCKED = "<B>[Not encrypted]</B> "  # the relay (setup-tool/im98.c) shows nothing that lacks this
+LOCKED = "<B>(Encrypted)</B> Sign on with Start AOL on the computer where you set up AOL with encryption."
+
+
+def words(message: str) -> bytes:
+    """The field with a message's text: one part that lists abilities, one with the character set and the text."""
+    raw = message.encode("latin-1", "xmlcharrefreplace")
+    return bytes.fromhex("0501000101") + b"\1\1" + struct.pack(">HI", len(raw) + 4, 0) + raw
+
+
+def read_words(data: bytes) -> str:
+    found, i = "", 0
+    while i + 4 <= len(data):
+        size = struct.unpack_from(">H", data, i + 2)[0]
+        if data[i] == 1:
+            raw = data[i + 8:i + 4 + size]
+            found += raw.decode("utf-16-be" if data[i + 4:i + 6] == b"\0\2" else "latin-1", "replace")
+        i += 4 + size
+    return found
 
 
 class Hub:
@@ -100,7 +121,9 @@ class Hub:
 class Session:
     """One messaging connection. ``send`` must queue the bytes and return at once."""
 
-    def __init__(self, hub: Hub, name: str, send, close=lambda: None, record=lambda entry: None):
+    def __init__(self, hub: Hub, name: str, send, close=lambda: None, record=lambda entry: None,
+                 instant=None):
+        self.instant = instant  # sealed.Instant if this member's relay locks messages
         self.hub, self.name, self.send_raw, self.close, self.record = hub, name, send, close, record
         self.buf = bytearray()
         self.seq = 0
@@ -278,9 +301,22 @@ class Session:
         parts = read_tlvs(data[11 + data[10]:])
         if len(data) > MAX_MESSAGE:
             return self.snac(4, 1, struct.pack(">H", TOO_LONG), request)
+        locked = None
+        if self.instant:  # the words are blank here
+            locked = self.instant.waiting.pop(cookie, "It was not encrypted.")
+            if isinstance(locked, str) or locked[0] != key(name):
+                self.instant.tell(locked if isinstance(locked, str) else "It was locked for somebody else.")
+                return self.snac(4, 1, struct.pack(">H", NOT_SENT), request)
         other = self.reach(name)
         if not other:
             return self.snac(4, 1, struct.pack(">H", NOT_ONLINE), request)
+        if locked and other.instant:
+            other.instant.give(locked[1])
+        elif locked or other.instant:  # one side has no relay
+            if channel != 1:
+                return self.snac(4, 1, struct.pack(">H", NOT_SUPPORTED), request)
+            shown = LOCKED if locked else NOT_LOCKED + read_words(dict(parts).get(2, b""))
+            parts = [(2, words(shown))] + [part for part in parts if part[0] != 2]  # the relay expects this one first
         passed = b"".join(tlv(k, v) for k, v in parts if k not in (3, 6))  # 3 asks for a receipt, 6 to store it
         other.snac(4, 7, cookie + struct.pack(">H", channel) + self.info() + passed)
         if any(k == 3 for k, _ in parts):
