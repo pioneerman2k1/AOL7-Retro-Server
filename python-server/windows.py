@@ -19,10 +19,11 @@ ORIENTATION, SIZE, POSITION = (16, 8), (16, 23), (16, 64)
 DEFAULT, TAG, TITLE_LEFT, HIDE_TYPING, WRITABLE = (16, 2), (16, 11), (16, 17), (16, 34), (16, 39)
 START_EXTRACT, GET_DATA, END_EXTRACT = (3, 2), (3, 6), (3, 7)  # collect form fields
 BUFFER_TOKEN, SEND_BUFFER = (4, 6), (4, 8)
-COLUMN, ROW, CENTER = b"\x43", b"\x03", b"\x05"
+COLUMN, ROW, CENTER, CORNER = b"\x43", b"\x03", b"\x05", b"\1"
 OPEN_PAGE = b"zA"        # our own token: a button asks for page number n
 SIGN_ON = b"zS"          # our own token: the sign-on form was sent
 TEXT_CHUNK = 200
+IF_FOUND, SKIP_TO = (15, 19), (0, 7)  # if the last step worked, go on up to mark 1, or else from there to mark 2
 MISSING_ART = b"fh"      # a window needs pictures AOL does not have, and stays hidden until it knows
 ART_REQUEST = (0, 60)    # the number of the request for one picture, also in the answer
 NO_SIZE, NO_ART = (27, 11), (27, 8)  # no size: goes on with the window
@@ -50,15 +51,17 @@ def no_art(asked: list) -> list:
 
 
 def close(key: str) -> bytes:
-    return fdo.stream(fdo.atom(CONTEXT_GID, window_id(key)), fdo.atom(CLOSE), fdo.atom(UPDATE))
+    """Close this window if it is open. Without the test, AOL would close the one in front."""
+    a = fdo.atom
+    return fdo.stream(a(CONTEXT_GID, window_id(key)), a(IF_FOUND, b"\1\2"), a(CLOSE), a(UPDATE), a(SKIP_TO, b"\1"), a(SKIP_TO, b"\2"))
 
 
-def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"") -> bytes:
+def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"", place: bytes = CENTER) -> bytes:
     """A window with text and a row of (label, page key) buttons. In place of a key, bytes are the request to send."""
     a, body = fdo.atom, text_bytes(text)
     atoms = [a(RESPONSE_ID, response_id)] if response_id else []
     atoms += [a(PRESET_GID, window_id(key)),
-              a(START_OBJECT, bytes([WINDOW]) + text_bytes(title)), a(ORIENTATION, COLUMN), a(POSITION, CENTER),
+              a(START_OBJECT, bytes([WINDOW]) + text_bytes(title)), a(ORIENTATION, COLUMN), a(POSITION, place),
               a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([56, 12]))]
     atoms += [a(APPEND, body[i:i + TEXT_CHUNK]) for i in range(0, len(body), TEXT_CHUNK)]
     atoms.append(a(END_DATA))

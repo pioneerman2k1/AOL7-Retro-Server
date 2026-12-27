@@ -3,12 +3,15 @@ import unittest
 from pathlib import Path
 
 import accounts
+import chat
+import fdo
 import myaol
 import oscar
 import pages
 import mail
 import sites
 import web
+import windows
 from test_server import frames, signed_on
 from test_web import get
 
@@ -99,6 +102,24 @@ class PageTests(unittest.TestCase):
         ask("?remove=nick", "Referer: " + web.START + "myaol")
         self.assertEqual(self.favorites.get(me.name), [])
 
+    def test_profile(self):
+        page, me = web.Web(web.OFF), self.me()
+        ask = lambda query, *more: body(page.answer(get(web.START + "profile" + query, *more), me))
+        ask("?text=bad", "Referer: http://bad.example/")
+        self.assertEqual(self.hub.written(me.name), "")
+        shown = ask("?text=I+like%0D%0A%3Cb%3E+caf%E9%00", "Referer: " + web.START + "profile")
+        self.assertIn("I like\n&lt;b&gt; caf&#233;</textarea>", shown)
+        self.assertEqual(self.hub.profile(me.name, "Bob"), "I like\n<b> caf\xe9")
+        self.hub.items("Bob")[(0, 1)] = [me.name, oscar.DENY, b""]
+        self.assertEqual(self.hub.profile(me.name, "Bob"), "")
+        ask("?text=" + "x" * 900, "Referer: " + web.START + "profile")
+        self.assertEqual(len(self.hub.written(me.name)), oscar.MOST_WRITTEN)
+        ask("?text=", "Referer: " + web.START + "profile")
+        self.assertEqual(self.hub.written(me.name), "")
+        with tempfile.TemporaryDirectory() as folder:
+            oscar.Hub(Path(folder, "b")).write("Test User", "hi")
+            self.assertEqual(oscar.Hub(Path(folder, "b")).profile("testuser", "Bob"), "hi")
+
     def test_favorites_are_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             myaol.Favorites(Path(folder, "f.json")).change("Test User", "mtv", True)
@@ -117,8 +138,29 @@ class OpenTests(unittest.TestCase):
         self.assertIn(web.open_browser(web.START + "radio"), self.open("music", web.OFF))
         self.assertIn(b"Did you mean: nick", self.open("nickk"))
         self.assertIn(b"Chat rooms are turned off", self.open("chat", kids=True))
+        self.assertIn(b"Lobby (0 people)", self.open("People Connection"))
+        self.assertIn(windows.text_bytes("Lobby"), self.open("chat now"))
+        self.assertIn(fdo.atom((17, 29), b"\x1d"), self.open("AOL Keyword: Mail"))
+        self.assertIn(fdo.atom(fdo.BUDDY_ACTION, b"\7"), self.open("buddy list"))
+        self.assertIn(web.open_browser(web.START + "profile"), self.open("profile", web.OFF))
+        self.assertIn(b"signed on as Tester", self.open("screen names"))
+        self.assertIn(web.open_browser("http://www.dictionary.com"), self.open("dictionaries"))
+        slingo = self.open("slingo")
+        self.assertIn(fdo.atom(chat.USE_WINDOW), slingo)
+        self.assertIn(b"slot machine", slingo)
+        self.assertNotIn(fdo.atom(chat.USE_WINDOW), self.open("slingo", kids=True))
         self.assertIn(b"has no limits", self.open("Parental Controls"))
         self.assertIn(b"set to Kids", self.open("Parental Controls", kids=True))
+
+
+    def test_button_for_a_site(self):
+        link = signed_on()
+        link.web = web.Web("2001")
+        page = pages.open_page("slingo", "Test User")[1]
+        self.assertIn(b"Slingo.com", page)
+        pressed = fdo.stream(fdo.atom(fdo.DE_DATA, windows.number("slingocom").to_bytes(2, "big")))
+        self.assertIn(web.open_browser("http://www.slingo.com"), link._button(pressed))
+
 
 
 class ContentTests(unittest.TestCase):
@@ -128,7 +170,7 @@ class ContentTests(unittest.TestCase):
             self.assertTrue(title and text, name)
             for button in pages.re.findall(r"\{buttons:([^}]*)\}", text):
                 for k in map(sites.key, button.split(",")):
-                    self.assertIn(k, pages.keywords(), name)
+                    self.assertIn(k, [*pages.keywords(), *sites.directory.load().sites], name)
 
     def test_news_has_buttons_with_titles_and_headlines_are_shown(self):
         page = b"".join(pages.open_page("news", "Test User"))

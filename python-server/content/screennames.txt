@@ -1,0 +1,7 @@
+Screen Names
+You are signed on as {name}.
+
+The person who runs this server makes new screen names and changes passwords. Ask them if you want another name, a new password, or a name with limits for a child.
+
+After you sign on with a new name, AOL adds it to the list on its sign-on window.
+{buttons: parentalcontrols, help}

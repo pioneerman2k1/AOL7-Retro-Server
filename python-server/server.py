@@ -52,7 +52,14 @@ WHOLE_PACKET, GIVEN_ADDRESS, PROBLEM = 0, 3, 8  # fields of the y requests
 SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 
-OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol"}  # keyword -> its page in web.py
+OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
+             "profile": "profile", "myprofile": "profile"}  # keyword -> its page in web.py
+CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
+OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
+    **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
+    **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
+    **dict.fromkeys(("im", "instantmessage"), fdo.atom(fdo.INVOKE_LOCAL, chat.NEW_MESSAGE)),
+}
 
 
 class Link:
@@ -78,6 +85,7 @@ class Link:
         self.upload = self.download = None
         self.known = set()       # locked messages the relay can already open
         self.visits = 0          # rooms entered so far
+        self.ignored = set()     # keys of the people whose lines this member does not want to see in chat rooms
         self.picked = ""         # the person last chosen in the list of a chat room
         self.inviting = b""      # the first pieces of an invitation to Buddy Chat
         self.heard = deque()     # requests from the chat room and mailbox, from any thread
@@ -316,6 +324,10 @@ class Link:
         if token == chat.WRITE:
             return (self._stream(windows.close("person")) + self._stream(chat.message_window(self.picked), secret=True)
                     if self.picked else b"")
+        if token == chat.NOW:
+            return self._chat_now()
+        if token == chat.IGNORE:
+            return self._ignore((self._fields(body)["text"] or [""])[0])
         if token == chat.LEAVE:
             if int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big") == self.visits:
                 self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
@@ -484,11 +496,33 @@ class Link:
         name = self.rooms.find(chat.clean(name, chat.MAX_NAME) or chat.LOBBY)
         self.rooms.leave(self)
         out = self._chat() + self._stream(windows.close("chatroom"))  # what was said there belongs to the old window
-        if not self.rooms.enter(self, name):
+        entered = self.rooms.enter(self, name)
+        if not entered:
             return out + self._room_list(message=f"{name} is full, or private.")
+        name = entered
         self.visits = (self.visits + 1) & 0xFFFF
         self.record({"dir": "note", "type": "chat room", "payload": name})
         return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits))
+
+    def _chat_now(self) -> bytes:
+        name, now = self.rooms.somewhere(self), self.rooms.places.get(self)
+        if now and now[0].name == name:
+            return self._stream(windows.page("chatnow", "Chat Now", "Nobody is in another room right now."))
+        return self._enter(name)
+
+    def _ignore(self, name: str) -> bytes:
+        """The button under the list sends the name chosen there. The one in a person's window does not know it."""
+        out = b""
+        if name == chat.PICKED_ONE.decode():
+            name, out = self.picked, self._stream(windows.close("person"))
+        other = self.rooms.neighbor(self, name)
+        if not other or other is self:
+            text = "You cannot ignore yourself." if other else "Click a name in the list first, then Ignore."
+        else:
+            self.ignored ^= {chat.key(other.name)}
+            text = (f"You no longer see what {other.name} says. Click Ignore again to undo this."
+                    if chat.key(other.name) in self.ignored else f"You see what {other.name} says again.")
+        return out + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
 
     def _person(self, name: str) -> bytes:
         """The profile of somebody in the same room."""
@@ -497,7 +531,8 @@ class Link:
             return self._stream(windows.page("person", "Chat", "This person has left the room."))
         self.picked = other.name
         return self._stream(windows.close("person")) + self._stream(
-            chat.person_window(other.name, self.hub.profile(other.name, self.name), other is self), secret=True)
+            chat.person_window(other.name, self.hub.profile(other.name, self.name), other is self,
+                               chat.key(other.name) in self.ignored), secret=True)
 
     def _invite(self, body: bytes) -> bytes:
         """Buddy Chat: a private room for this member and the people named."""
@@ -661,7 +696,7 @@ class Link:
     def _button(self, body: bytes) -> bytes:
         fields = self._fields(body)
         number = int.from_bytes(fields.get(fdo.DE_DATA, b""), "big")
-        key = next((k for k in pages.keywords() if windows.number(k) == number), "")
+        key = next((k for k in pages.targets() if windows.number(k) == number), "")
         return self._open(key, fields.get(windows.RESPONSE_ID, b""))
 
     def _open(self, keyword: str, response_id: bytes = b"") -> bytes:
@@ -670,10 +705,14 @@ class Link:
         if key == "parentalcontrols" and self.me.kids and "parentalcontrolskids" in pages.keywords():
             key = keyword = "parentalcontrolskids"
         if key not in pages.keywords():
-            if key == "chat":
+            if key in CHAT_LIST:
                 if self.me.kids:
                     return self._stream(windows.page("site", "Chat", "Chat rooms are turned off for this screen name.", (), response_id))
                 return self._room_list(response_id)
+            if key == "chatnow":
+                return self._chat_now()
+            if key in OWN_WINDOWS:
+                return self._stream(fdo.stream(OWN_WINDOWS[key], fdo.atom(fdo.WAIT_OFF)))
             if key in OWN_PAGES or key in found.names:
                 page = OWN_PAGES[key] if key in OWN_PAGES else found.names[key].key
                 return self._stream(web.open_browser(web.START + page))
@@ -683,11 +722,12 @@ class Link:
                     return self._stream(web.open_browser(site.address))
                 text = f"{site.title} is a web site, and web sites are turned off on this server."
                 return self._stream(windows.close("site")) + self._stream(windows.page("site", site.title, text, (), response_id))
-        return b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id))
+        page = b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id))
+        return page + self._enter(chat.SLINGO) if key == "slingo" and not self.me.kids else page
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in ("chat", *OWN_PAGES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "chatnow", *OWN_WINDOWS, *OWN_PAGES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.

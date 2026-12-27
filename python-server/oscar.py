@@ -78,6 +78,9 @@ def read_words(data: bytes) -> str:
     return found
 
 
+MOST_WRITTEN = 500  # characters in a profile written at keyword: profile
+
+
 class Hub:
     """Everyone connected for messages, and their stored buddy lists."""
 
@@ -85,6 +88,7 @@ class Hub:
         self.folder = folder  # None keeps the lists in memory only
         self.lock = threading.RLock()
         self.sessions = {}  # key -> Session
+        self.profiles = {}  # key -> what was written at keyword: profile, if there is no folder
         self.lists = {}     # key -> {(group, id): [name, kind, data]}
 
     def items(self, name: str) -> dict:
@@ -106,13 +110,33 @@ class Hub:
         """A member's profile as plain text, or "" if there is none or one of the two blocks the other."""
         with self.lock:
             session = self.sessions.get(key(name))
-            if not session or self.blocks(name, reader) or self.blocks(reader, name):
+            if self.blocks(name, reader) or self.blocks(reader, name):
                 return ""
+            if not session or not session.profile.get(2):
+                return self.written(name)
             kind, data = session.profile.get(1, b""), session.profile.get(2, b"")
         text = data.decode("utf-16-be" if b"unicode" in kind.lower() else "latin-1", "replace")
         text = re.sub(r"(?is)<(style|title)\b.*?</\1\s*>|[\r\n]+", "", text)
         text = html.unescape(re.sub(r"<[^>]*>", "", re.sub(r"(?i)<(br|p|/p|/div)\b[^>]*>", "\n", text)))
         return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    def written(self, name: str) -> str:
+        """The profile this member wrote at keyword: profile."""
+        path = self.folder and self.folder / f"{key(name)}.profile"
+        if path and path.exists():
+            return path.read_text(encoding="utf-8")
+        return self.profiles.get(key(name), "")
+
+    def write(self, name: str, text: str):
+        text = re.sub(r"[^\n\x20-\x7e\xa0-\xff]", "", text.replace("\r\n", "\n")).strip()[:MOST_WRITTEN]
+        if not self.folder:
+            self.profiles[key(name)] = text
+        else:
+            self.folder.mkdir(mode=0o700, exist_ok=True)
+            path = self.folder / f"{key(name)}.profile"
+            temporary = path.with_name(path.name + ".new")
+            temporary.write_text(text, encoding="utf-8")
+            os.replace(temporary, path)
 
     def save(self, name: str):
         if not self.folder:

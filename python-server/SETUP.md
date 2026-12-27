@@ -122,7 +122,17 @@ itself is not in it. `accounts.py` can remove an account.
 there, and a new name opens a new room that anyone on the server can see and enter. A room
 ends when the last person leaves. What is said is not saved. `//roll` rolls two dice for all to see;
 `//roll-dice3-sides20` rolls three with 20 sides (up to 15 dice and 999 sides). `{S welcome` plays that sound
-for everyone in the room who has `welcome.wav` in their AOL folder.
+for everyone in the room who has `welcome.wav` in their AOL folder. When the Lobby has 23 people, the next
+one lands in "Lobby 2"; a member's own room just says it is full. **Chat Now**, a button and a keyword, goes to
+a random room where people are.
+
+**Ignore**, under the list of people, hides what the chosen person says, for you only and until you sign off. Click it
+again to undo it. To also stop instant messages, use **Setup**, **Preferences** (or **Settings**), **Privacy** in the Buddy List.
+
+**Profiles.** Keyword `profile` opens a page to write one, up to 500 characters. Others see it when they double-click
+your name in a chat room. It is kept in the `buddies` folder, and you can read it.
+
+**Slingo.** Keyword `slingo` opens a chat room for the game and a page on where to find it. The game is not included.
 
 **Mail.** **Write** and **Read** use AOL's own mail windows. Mail goes to screen names on this
 server, and can carry one file of up to 10 MB and ask for a return receipt. The mailbox flag goes up

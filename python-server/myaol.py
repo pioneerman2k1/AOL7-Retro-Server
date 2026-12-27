@@ -8,6 +8,7 @@ from pathlib import Path
 import pages
 import sites
 from accounts import key
+from oscar import MOST_WRITTEN
 
 FILE = Path(__file__).with_name("favorites.json")
 MOST = 30
@@ -40,6 +41,17 @@ class Me:
 
     def __init__(self, name: str, kids: bool, post, hub, favorites: Favorites):
         self.name, self.kids, self.post, self.hub, self.favorites = name, kids, post, hub, favorites
+
+    def profile(self, query: dict, own: bool) -> bytes:
+        """The form for what others see when they choose this member in a chat room."""
+        saved = ""
+        if own and "text" in query:
+            self.hub.write(self.name, query["text"][0])
+            saved = "<p><b>Your profile was saved.</b></p>"
+        return sites.page("My Profile", f"{saved}<p>Up to {MOST_WRITTEN} characters. Others see them when they double-click your name in a chat room. The owner of the server can read them too, "
+                                        "so leave out your address and phone number.</p>"
+                                        f'<form action="profile"><textarea name="text" rows="8" cols="50">{html.escape(self.hub.written(self.name))}</textarea>'
+                                        '<br><br><input type="submit" value="Save"></form>')
 
     def my_aol(self, query: dict, own: bool) -> bytes:
         """``own`` is False for requests that another web site caused; those change nothing."""

@@ -105,6 +105,54 @@ class ChatTests(unittest.TestCase):
         self.send(bob, chat.LEAVE, b"\0\2")
         self.assertEqual(self.rooms.list(), [("Lobby", 0), ("Den", 1)])
 
+    def test_full_lobby_has_copies(self):
+        for n in range(chat.MOST):
+            self.join(f"Member {n}", "Lobby")
+        ann = self.join("Ann")
+        got = self.send(ann, chat.ENTER, "lobby")
+        self.assertEqual(got[-1], b"CA\1Ann\0")
+        self.assertIn(b"Lobby 2", b"".join(got))
+        self.assertEqual(self.send(self.join("Bob"), chat.ENTER, "LOBBY2")[-1], b"CA\2Bob\0")
+        self.join("Cat", "Lobby 02")
+        self.join("Dan", "lobby 10")
+        self.join("Eve", "Attic")
+        self.assertEqual(self.rooms.list(), [("Lobby", 23), ("Lobby 2", 3), ("Lobby 10", 1), ("Attic", 1)])
+        self.assertEqual({self.rooms.somewhere(ann) for _ in range(200)}, {"Lobby 10", "Attic"})  # not full, not her own
+        self.assertEqual(chat.proper("slingo 1"), "Slingo")
+        self.assertEqual(chat.proper("Lobby 1999"), "Lobby 1999")
+
+    def test_chat_now(self):
+        ann, bob = self.join("Ann"), self.join("Bob", "Den")
+        self.assertEqual(self.send(ann, chat.NOW)[-1], b"CA\2Ann\0")
+        bob.end()
+        ann.end()
+        self.assertEqual(self.send(ann, chat.NOW)[-1], b"CA\1Ann\0")
+        self.assertEqual(self.rooms.list(), [("Lobby", 1)])
+        self.assertIn(b"Nobody is in another room", b"".join(self.send(ann, chat.NOW)))
+
+    def test_ignore(self):
+        ann, bob, cat = (self.join(name, "Den") for name in ("Ann", "Bob Bee", "Cat"))
+        self.heard(ann)
+        self.assertIn(b"no longer see what Bob Bee says", self.send(ann, chat.IGNORE, "bobbee")[0])
+        self.heard(cat)
+        self.heard(bob)
+        for said in ("hi", "//roll"):
+            self.assertEqual(len(self.send(bob, chat.SAY, said)), 1)
+            self.assertEqual((len(self.heard(ann)), len(self.heard(cat))), (0, 1))
+        self.send(bob, chat.ENTER, "Attic")
+        self.send(ann, chat.ENTER, "Attic")
+        self.send(bob, chat.SAY, "hi")
+        self.assertNotIn(b"hi", b"".join(self.heard(ann)))  # in other rooms as well
+        self.assertIn(b"Stop Ignoring", b"".join(self.send(ann, chat.PICKED, "Bob Bee")))
+        got = self.send(ann, chat.IGNORE, chat.PICKED_ONE)
+        self.assertIn(b"says again", b"".join(got))
+        self.send(bob, chat.SAY, "hi")
+        self.assertEqual(self.heard(ann), [b"AA\1hi\0"])
+        self.assertIn(b"cannot ignore yourself", self.send(ann, chat.IGNORE, "Ann")[0])
+        for name in ("", "Cat", "Nobody"):  # nobody chosen, or not here
+            self.assertIn(b"Click a name", self.send(ann, chat.IGNORE, name)[0])
+        self.assertEqual(ann.ignored, set())
+
     def test_full_room(self):
         for n in range(chat.MOST):
             self.join(f"Member {n}", "Den")
@@ -213,7 +261,7 @@ class BuddyChatTests(ChatTests):
 
     def test_refused(self):
         ann, bob = self.join("Ann"), self.join("Bob Bee", "Den")
-        for names, room in (("", "x"), ("Bob Bee", " "), ("Ann", "x"), ("Cat", "x"), ("Bob Bee", "Lobby"), ("Bob Bee", "den"), ("a," * 60, "x")):
+        for names, room in (("", "x"), ("Bob Bee", " "), ("Ann", "x"), ("Cat", "x"), ("Bob Bee", "Lobby"), ("Bob Bee", "lobby 3"), ("Bob Bee", "SLINGO"), ("Bob Bee", "den"), ("a," * 60, "x")):
             self.invite(ann, names, room)
             self.assertNotIn(ann, self.rooms.places, (names, room))
         self.assertEqual(self.heard(bob), [])

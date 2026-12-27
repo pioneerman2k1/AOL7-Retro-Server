@@ -11,12 +11,15 @@ import threading
 import fdo
 import windows
 
-LOBBY = "Lobby"
+LOBBY, SLINGO = "Lobby", "Slingo"  # when one of these is full, "Lobby 2" opens; rooms of members have no copies
+NUMBERED = re.compile(r"(?i)(lobby|slingo)(\d{1,3})")  # of a key
 MOST = 23        # people in one room
 MAX_NAME = 20    # characters in a room's name
 MAX_LINE = 200   # characters in one line
 ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
+NOW, IGNORE = b"zC", b"zG"  # "Chat Now" in the list of rooms, and "Ignore" for a person
 PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Send Message" in the window that opens
+PICKED_ONE = b"\1"  # in place of a name: the person last picked
 INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
 MAX_INVITED = 50  # names in one invitation
 MAX_INVITATION = 8000  # bytes
@@ -36,6 +39,21 @@ def key(name: str) -> str:
     return "".join(name.lower().split())
 
 
+def proper(name: str) -> str:
+    """The usual way to write the name of a room of the server: "LOBBY2" is "Lobby 2", and "lobby 1" the lobby itself."""
+    found = NUMBERED.fullmatch(key(name))
+    base = next((room for room in (LOBBY, SLINGO) if key(room) == (found[1] if found else key(name))), "")
+    return (f"{base} {int(found[2])}" if found and int(found[2]) > 1 else base) or name
+
+
+def copies(name: str):
+    """The room itself, then those to try when it is full."""
+    yield name
+    base = re.sub(r" \d+$", "", name)
+    if base in (LOBBY, SLINGO):
+        yield from (proper(f"{base} {n}") for n in range(1, 1000))
+
+
 def clean(text: str, limit: int) -> str:
     return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text).split())[:limit].strip()
 
@@ -51,8 +69,8 @@ class Room:
 
 
 class Rooms:
-    """All rooms of the server. A member is anything with a ``name`` and ``tell(payload)``,
-    and is in one room at most. Called from the threads of all connections."""
+    """All rooms of the server. A member is anything with a ``name``, ``tell(payload)`` and ``ignored``
+    (keys of the people whose lines this member does not want), and is in one room at most. Called from the threads of all connections."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -66,24 +84,34 @@ class Rooms:
         """(name, people) for every room that is not private, the lobby first even when it is empty."""
         with self.lock:
             found = {LOBBY: 0, **{room.name: len(room.people) for k, room in self.rooms.items() if k not in self.guests}}
-        return sorted(found.items(), key=lambda item: (item[0] != LOBBY, item[0].lower()))
+        return sorted(found.items(), key=lambda item: (not re.fullmatch(LOBBY + r"( \d+)?", item[0]),
+                                                       [(int(n or 0), word) for n, word in re.findall(r"(\d+)|(\D+)", item[0].lower())]))
 
     def find(self, name: str) -> str:
         """The name as the room already writes it."""
         with self.lock:
             room = self.rooms.get(key(name))
-            return LOBBY if key(name) == key(LOBBY) else room.name if room else name
+            return room.name if room else proper(name)
 
-    def enter(self, member, name: str) -> bool:
-        """False if the room is full, or private and this member was not invited."""
+    def somewhere(self, member) -> str:
+        """A room where people are talking, for "Chat Now", or the lobby. Not a full one, nor the one this member is in."""
+        with self.lock:
+            inside = self.places.get(member, (None, 0))[0]
+            found = [room.name for k, room in self.rooms.items() if k not in self.guests and room is not inside and len(room.people) < MOST]
+        return secrets.choice(found or [LOBBY])
+
+    def enter(self, member, name: str) -> str:
+        """The name of the room, which is another one if a room of the server is full. "" if a room of
+        somebody else is full, or private and this member was not invited."""
         self.leave(member)
         with self.lock:
             if key(member.name) not in self.guests.get(key(name), {key(member.name)}):
-                return False
+                return ""
+            name = next((n for n in copies(name) if key(n) not in self.rooms or len(self.rooms[key(n)].people) < MOST), "")
+            if not name:
+                return ""
             room = self.rooms.get(key(name)) or Room(name)
-            number = next((n for n in range(1, MOST + 1) if n not in room.people), None)
-            if number is None:
-                return False
+            number = next(n for n in range(1, MOST + 1) if n not in room.people)
             self.rooms[key(name)] = room
             room.tell(ARRIVED + bytes([number]) + _text(member.name))
             for n, other in room.people.items():
@@ -91,7 +119,7 @@ class Rooms:
             room.people[number] = member
             self.places[member] = room, number
             member.tell(ARRIVED + bytes([number]) + _text(member.name))
-            return True
+            return name
 
     def leave(self, member):
         with self.lock:
@@ -110,7 +138,7 @@ class Rooms:
         invitation}, or nothing if the room belongs to others."""
         with self.lock:
             place, inside = key(name), self.places.get(member, (None, 0))[0]
-            if place == key(LOBBY) or place in self.rooms and self.rooms[place] is not inside:
+            if proper(name) != name or key(name) in (key(LOBBY), key(SLINGO)) or NUMBERED.fullmatch(place) or place in self.rooms and self.rooms[place] is not inside:
                 return {}
             fresh = place not in self.rooms
             if fresh:
@@ -146,7 +174,10 @@ class Rooms:
             room, number = self.places.get(member, (None, 0))
             if room and text:
                 rolled = roll(member.name, text)
-                room.tell(_announced(rolled) if rolled else LINE + bytes([number]) + _text(text))
+                line = announced(rolled) if rolled else LINE + bytes([number]) + _text(text)
+                for other in room.people.values():
+                    if key(member.name) not in other.ignored:
+                        other.tell(line)
 
 
 def roll(name: str, text: str) -> str:
@@ -162,8 +193,8 @@ def roll(name: str, text: str) -> str:
     return f"{name} rolled {dice} {sides}-sided {'die' if dice == 1 else 'dice'}: {numbers}"
 
 
-def _announced(text: str) -> bytes:
-    """Each part: its size and the two bytes of its character set (0 is the usual one), then the text."""
+def announced(text: str) -> bytes:
+    """A line from the server. Each part: its size and the two bytes of its character set (0 is the usual one), then the text."""
     parts = [part.encode("latin-1", "replace")[:250] for part in (HOST, text)]
     return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
 
@@ -200,6 +231,8 @@ def room_window(name: str, visit: int) -> bytes:
                       a(windows.FOCUS), a(windows.END_CONTEXT))
     pick = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, PICKED), a(windows.CONTEXT_TAG, PEOPLE_TAG),
                       a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    ignore = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, IGNORE), a(windows.CONTEXT_TAG, PEOPLE_TAG),
+                        a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
         a(windows.PRESET_GID, windows.window_id("chatroom")),
@@ -208,8 +241,11 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
         a(windows.START_OBJECT, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), a(windows.SIZE, bytes([56, 14])),
-        a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 14])),
+        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.COLUMN),
+        a(windows.START_OBJECT, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 12])),
         a(windows.SELECT_ACTION, pick),
+        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Ignore"), a(windows.SELECT_ACTION, ignore),
+        a(windows.END_OBJECT),
         a(windows.END_OBJECT),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG),
@@ -220,10 +256,10 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
 
 
-def person_window(name: str, profile: str, me: bool) -> bytes:
+def person_window(name: str, profile: str, me: bool, ignored: bool = False) -> bytes:
     """What a double click on somebody in the list opens."""
-    text = profile or ("You have not written a profile yet." if me else f"{name} has not written a profile.")
-    return windows.page("person", name, text, [] if me else [("Send Message", WRITE)])
+    text = profile or ("You have not written a profile yet. Keyword: profile" if me else f"{name} has not written a profile.")
+    return windows.page("person", name, text, [] if me else [("Send Message", WRITE), ("Stop Ignoring" if ignored else "Ignore", IGNORE + PICKED_ONE)])
 
 
 def message_window(name: str) -> bytes:
@@ -255,4 +291,5 @@ def list_window(rooms: list, message: str = "", response_id: bytes = b"") -> byt
         a(windows.SIZE, bytes([MAX_NAME + 4, 1]) + MAX_NAME.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
         a(windows.WRITABLE, yes), a(windows.APPEND, LOBBY.encode()), a(windows.END_DATA),
         a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Enter"), a(windows.DEFAULT, yes),
-        a(windows.SELECT_ACTION, go), a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))
+        a(windows.SELECT_ACTION, go), a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Chat Now"),
+        a(windows.SELECT_ACTION, fdo.atom(fdo.START_WAIT) + a(windows.SEND_TOKEN_ARG, NOW)), a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))

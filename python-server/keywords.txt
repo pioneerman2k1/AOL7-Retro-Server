@@ -113,7 +113,7 @@ ea, ea sports = EA Sports | www.easports.com
 pogo = Pogo | www.pogo.com
 shockwave = Shockwave | www.shockwave.com/sw/home/
 the zone, zone = MSN Gaming Zone | www.zone.com
-slingo = Slingo | www.slingo.com
+slingo.com = Slingo.com | www.slingo.com
 quake, id software = id Software | www.idsoftware.com
 half life = Sierra | www.sierra.com
 everquest = EverQuest | www.everquest.com
@@ -321,9 +321,9 @@ personals, match, love = Match.com | www.match.com
 internet archive, archive = Internet Archive | www.archive.org
 
 [Learning: learning, research, reference, school, education]
-britannica, encyclopedia = Britannica | www.britannica.com
+britannica, encyclopedia, encyclopedias = Britannica | www.britannica.com
 encarta = Encarta | encarta.msn.com/default.asp
-dictionary = Dictionary.com | www.dictionary.com
+dictionary, dictionaries = Dictionary.com | www.dictionary.com
 merriam webster = Merriam-Webster | www.m-w.com
 thesaurus = Thesaurus.com | www.thesaurus.com
 spark notes = SparkNotes | www.sparknotes.com

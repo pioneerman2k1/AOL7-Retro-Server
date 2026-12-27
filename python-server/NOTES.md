@@ -43,6 +43,8 @@ What happens on the wire:
    password is right, every other request is refused.
 5. Server: `aT` stream with async_online and uni_wait_off. Client is online.
 6. Windows are `aT` streams; over 900 bytes they go as `at` + 4-byte id pieces.
+   To close a window: select it with (1,9), then (15,19) with `0102` runs what follows up to (0,7) `01` only if that worked.
+   Without it, (1,3) closes whatever window is in front.
 7. Keyword: `Kk`, word in de_data. Our buttons: `zA`, page number as 4-byte de_data.
    AOL's own buttons and menus: `f1`, form number as 4-byte de_data (`FORMS` in `pages.py`).
    With a response id (1,7) it was a click and the window must echo it; without one AOL
@@ -111,6 +113,9 @@ The view for the people sends its selected entry on a double click, with their n
 window, form 29b443, with `uni_invoke_local` (0,20): fields 1 (name) and 2 (message) can then be filled in the same stream. Opened
 with (73,0) instead, it is not the current window, and the name lands in whatever is.
 
+If the room's window is gone when the first `CA` arrives, the US build loses its connection. Keyword `slingo` therefore sends its
+page before the room. Ignoring, dice and rooms like "Lobby 2" are done by the server.
+
 Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file transfer. AOL sends `3Y` on the main connection, fields
 marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
 
@@ -132,6 +137,9 @@ these must come before the first piece of text and the kind must be 1, or AOL sh
 themselves, so other bytes must not be escaped. Without `tj` first, a file lands at the top of the disk. `eD` asks for a file.
 When AOL has sent one, it needs `fX`, or it refuses every other file until the next sign-on.
 Atom (17,26) asks for a return receipt.
+
+Atom (17,29) opens the mailbox like the Read button does: 1D the new mail, 1E the old. Opening its form 291497 directly
+shows a list with the wrong rows. Keyword `mail` uses it.
 
 A list is atom group 9, a message group 17; `mailbox()` and `message()` show the order. Each
 piece of text needs its type (0,22) in front, or AOL takes it for a file. Dates count seconds

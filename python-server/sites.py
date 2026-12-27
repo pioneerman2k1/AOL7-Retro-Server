@@ -39,7 +39,8 @@ class Directory:
     def load(self):
         """Returns itself, up to date."""
         try:
-            changed = self.file.stat().st_mtime_ns
+            now = self.file.stat()
+            changed = now.st_mtime_ns, now.st_size
         except OSError:
             return self
         if changed != self.read:

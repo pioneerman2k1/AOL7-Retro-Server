@@ -185,9 +185,9 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(len(labels), len(sent))
             for label, value in zip(labels, sent):
                 body = b"zA\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, value.rjust(4, b"\0")))
-                window = frames(signed_on().feed(client(17, p3.DATA, body)))[-1]
-                title = pages.load(label, "Tester")[1] if key != "news" else label
-                self.assertIn(windows.text_bytes(title), window.payload)
+                opened = b"".join(f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body))))
+                found = pages.load(label, "Tester")  # not for headlines and web sites, whose title is the label
+                self.assertIn(windows.text_bytes(found[1] if found else label), opened)
 
     def test_closing_aol_and_unsupported_requests_are_answered(self):
         for payload, expected in ((b"Uz\0\0", b"XS\0"), (b"Tr\0\0", None), (b"mm\0\0", b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF)))):

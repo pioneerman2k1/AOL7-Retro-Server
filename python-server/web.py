@@ -201,7 +201,7 @@ class Web:
         self.dates = OrderedDict()  # address -> date of the saved copy that another page forwarded to
 
     def answer(self, request: bytes, member=None) -> bytes:
-        """The whole reply to one request of the browser. ``member`` has ``kids`` and ``my_aol(query, own)``."""
+        """The whole reply to one request of the browser. ``member`` has ``kids``, and ``my_aol(query, own)`` and ``profile(query, own)``."""
         try:
             method, url, headers, body = parse(request)
             if method == "CONNECT":
@@ -234,10 +234,12 @@ class Web:
     def _own(self, url: str, referer: str, member) -> bytes:
         """The pages this server makes itself."""
         parts, found = urlsplit(url), sites.directory.load()
-        name, query = parts.path.strip("/").lower(), parse_qs(parts.query)
+        name, query = parts.path.strip("/").lower(), parse_qs(parts.query, keep_blank_values=True, encoding="latin-1")
         note = f"<p>{html.escape(about(self.mode))}</p>"
         if name == "myaol" and member:
             page = member.my_aol(query, referer.startswith(START))
+        elif name == "profile" and member:
+            page = member.profile(query, referer.startswith(START))
         elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
             return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
         elif name in found.names:
