@@ -7,8 +7,8 @@ Tests: `python -m unittest`
 Tested with real AOL 7.0 clients (UK rev. 4114.540 and US rev. 4114.566) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Screen names are saved in AOL's own list, and toolbar buttons open a page or
-say the part is not available. **Instant messages and the buddy list work** between the two builds.
-Mail, chat rooms and the web do not work.
+say the part is not available. **Instant messages, the buddy list,
+chat rooms and mail work** between the two builds, and **web pages** open in AOL's browser.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
@@ -16,7 +16,10 @@ Mail, chat rooms and the web do not work.
 - `names.py`: the list of screen names AOL offers at sign-on.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
-- `tunnel.py`: the private network inside the connection that messaging uses.
+- `chat.py`: chat rooms.
+- `mail.py`: mail between members, kept in `mail.db` (SQLite).
+- `tunnel.py`: the private network inside the connection that messaging and the browser use.
+- `web.py`: the web proxy for AOL's browser.
 - `server.py`: the server.
 - `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
 
@@ -81,6 +84,66 @@ message from "the Internet user"), and the full set of limits in the list-rights
 The US build asks the server for its Buddy List (menu) and IM window (button). Atom (73,0),
 which AOL's own buttons use, opens them: 07 the list, 10 (hex) a new message.
 
+## Chat rooms
+`chat.tol` runs a room once atom (11,0) is used on its window. It expects a view tagged 0x100
+and a list tagged 0x101, and takes these tokens (person = number in the room, 1 byte):
+- `CA` person, name, 0: arrives. `CB` person: leaves.
+- `AA` person, text, 0: says something. `A&` is the same with a character set.
+- `AB`, `Ab`: a line with the name in it. `AC`, `AD`: also change the title. Not used here.
+
+The list tags its entries with the person's number, so no other field may have a tag that
+low. The window reports its end through criterion 2 (7 never came); the report must be answered
+or AOL shows an hourglass and then an error. Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
+
+## Mail
+AOL's mail tool runs the mailbox, Read and Write windows. Requests, with the number of the
+message in 4 bytes:
+- `m7`, `m9`, `m8`: the lists New, Old and Sent. `m3`, atom (17,43): open a message.
+- `m2`, (17,43) and (17,44): 2 keep as new, 3 read, 4 delete, 6 delete from Sent. Codes 3, 4
+  and 6 come from reading the mail tool, 2 was seen.
+- `oS` and `oR`, (0,14): Status and Unsend. The server shows a window of its own.
+- `mN`: send. Arrives in several requests up to atom (17,2). The text is HTML, packed with zlib
+  and cut up with atoms (0,4) to (0,6). (17,4) says sent; (17,5) and (17,6) refuse with a reason.
+
+An attached file is announced in the message by (17,7), name (17,21), size (17,22) and (17,8);
+AOL would send the file itself afterwards. The server refuses such a message.
+
+A list is atom group 9, a message group 17; `mailbox()` and `message()` show the order. Each
+piece of text needs its type (0,22) in front, or AOL takes it for a file. Dates count seconds
+from 1980, not 1970; one byte `10` in front leaves out the time of day. The mailbox keeps its
+lists until it is closed, so Keep As New and Unsend only show after opening it again.
+
+"You've Got Mail": action 80 (hex) of AOL's main window (atom (1,9) value 1, then (2,1)) raises
+the mailbox flag, 81 lowers it. The same in both builds. The voice that belongs to it did not play,
+so the server plays it with (13,15) and the name of the sound, 4 seconds after sign-on: AOL drops
+a sound that comes while "Welcome" still plays.
+
+## The web
+AOL shows pages with the Internet Explorer of the PC and sends all requests to a proxy.
+`tool\www.tol` reads the proxy from records of AOL's own database: 14000080 or 14000081,
+copied to 14000058. A record is a count (2 bytes, little endian) and that many zero-terminated texts,
+names and values in turn: `proxHTTP`, `portHTTP`, `proxOpt`, `proxHTTPS`, `portHTTPS`, `proxIE3HTTPS`,
+`portIE3HTTPS`. AOL's own values were `ie3.proxy.aol.com` (US) and `uk.proxy.aol.com` (UK), port 80.
+
+At sign-on the server writes 192.0.2.1 port 11523 there. Both builds used port 11523 (for "TurboWeb", plain http proxy
+requests) even when the record said 8080, so both ports are answered. That address is inside the adapter's
+network, so the requests arrive as `yc` packets, many connections at once, encrypted along with the rest.
+Atom (48,15) with an address opens the browser. An address typed at the top of the window is opened by AOL itself.
+
+AOL also calls `absync.aol.com` (address book) and `sa.payment.aol.com` by itself. The server refuses these, so
+nothing goes to today's owner of those names. Errors must have an error status: Internet Explorer runs whatever
+comes back for a script. It hides error pages shorter than about 512 bytes, so ours are longer.
+
+`web.py` tries https first and gives the browser http, so links and redirects lose their "s" and cookies
+their "Secure". Modern pages (`<!doctype html>`) are stripped of scripts and styles. It looks a name up
+once and connects to that very address, only if it is public, so members cannot reach the server's own network.
+
+## Several servers
+AOL looks up one name in the hosts file. `setup-tool/servers.c` copies the setup program to
+AOL's folder as `aol7start.exe`; under that name it checks the list in `aol7servers.txt`,
+changes the hosts file if needed and starts AOL. AOL's connection scripts (`csl`) have no way
+to go on after a failed connection that we know of. Behind the relay, the relay does this.
+
 ## Dial-up sounds
 AOL follows a script, `csl\tcp.csl` (plain text), to connect over a network. The setup
 program can replace it with one that shows the dialing steps (`PICTURE`, `MSG`, `WAIT`)
@@ -106,9 +169,12 @@ replacing the AOL certificates stored (scrambled) in sec.cct and rebuilding its 
 handshake, to end up with ciphers from around 2000. Not worth it.
 
 ## Next
+- The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
+  both kinds (2001 and today's); fetching them was tested apart from it.
+- Chat: no profile or private message from the list of people yet.
 - Buddy Chat, buddy icons, file transfer and warnings are not supported.
 - If the server stops mid-session AOL does not notice, and must be ended by hand.
-- Read and Write open AOL's own mail windows, but there is no mail behind them.
+- Mail: no attachments, return receipts, address book or "Notify AOL"; nothing to or from the internet.
 - Menu entries not listed in `FORMS` get a window without a proper title.
 
 ## Relation to the aol_server scripts

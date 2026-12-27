@@ -1,0 +1,151 @@
+"""Chat rooms.
+
+AOL's own chat tool runs the room window: it lists the people, writes the lines and
+announces who comes and goes. The server sends it short requests that name people by
+their number in the room.
+"""
+import re
+import threading
+
+import fdo
+import windows
+
+LOBBY = "Lobby"
+MOST = 23        # people in one room
+MAX_NAME = 20    # characters in a room's name
+MAX_LINE = 200   # characters in one line
+ENTER, SAY, LEAVE = b"zR", b"zT", b"zL"           # our own tokens, sent by the windows below
+ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
+TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects the text and the list
+TYPED_TAG = b"\2\0"                              # not below 256: the people in the list have those
+USE_WINDOW = (11, 0)                              # the chat tool takes over the selected window
+
+
+def key(name: str) -> str:
+    """Capitals and spaces do not matter."""
+    return "".join(name.lower().split())
+
+
+def clean(text: str, limit: int) -> str:
+    return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text).split())[:limit].strip()
+
+
+class Room:
+    def __init__(self, name: str):
+        self.name = name
+        self.people = {}  # number -> member
+
+    def tell(self, payload: bytes):
+        for member in self.people.values():
+            member.tell(payload)
+
+
+class Rooms:
+    """All rooms of the server. A member is anything with a ``name`` and ``tell(payload)``,
+    and is in one room at most. Called from the threads of all connections."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rooms = {}   # key -> Room, only while somebody is in it
+        self.places = {}  # member -> (Room, number)
+
+    def list(self) -> list:
+        """(name, people) for every room, the lobby first even when it is empty."""
+        with self.lock:
+            found = {LOBBY: 0, **{room.name: len(room.people) for room in self.rooms.values()}}
+        return sorted(found.items(), key=lambda item: (item[0] != LOBBY, item[0].lower()))
+
+    def find(self, name: str) -> str:
+        """The name as the room already writes it."""
+        with self.lock:
+            room = self.rooms.get(key(name))
+            return LOBBY if key(name) == key(LOBBY) else room.name if room else name
+
+    def enter(self, member, name: str) -> bool:
+        """False if the room is full."""
+        self.leave(member)
+        with self.lock:
+            room = self.rooms.get(key(name)) or Room(name)
+            number = next((n for n in range(1, MOST + 1) if n not in room.people), None)
+            if number is None:
+                return False
+            self.rooms[key(name)] = room
+            room.tell(ARRIVED + bytes([number]) + _text(member.name))
+            for n, other in room.people.items():
+                member.tell(ARRIVED + bytes([n]) + _text(other.name))
+            room.people[number] = member
+            self.places[member] = room, number
+            member.tell(ARRIVED + bytes([number]) + _text(member.name))
+            return True
+
+    def leave(self, member):
+        with self.lock:
+            room, number = self.places.pop(member, (None, 0))
+            if room is None:
+                return
+            del room.people[number]
+            if room.people:
+                room.tell(LEFT + bytes([number]))
+            else:
+                del self.rooms[key(room.name)]
+
+    def say(self, member, text: str):
+        text = clean(text, MAX_LINE)
+        with self.lock:
+            room, number = self.places.get(member, (None, 0))
+            if room and text:
+                room.tell(LINE + bytes([number]) + _text(text))
+
+
+def _text(text: str) -> bytes:
+    return text.encode("latin-1", "replace") + b"\0"
+
+
+def room_window(name: str, visit: int) -> bytes:
+    """The window for a room. ``visit`` comes back when it is closed."""
+    a, yes = fdo.atom, b"\1"
+    send = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, SAY), a(windows.CONTEXT_TAG, TYPED_TAG),
+                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER),
+                      a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.REPLACE), a(windows.END_DATA), a(windows.UPDATE),
+                      a(windows.FOCUS), a(windows.END_CONTEXT))
+    closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
+    return fdo.stream(
+        a(windows.PRESET_GID, windows.window_id("chatroom")),
+        a(windows.START_OBJECT, bytes([windows.WINDOW]) + windows.text_bytes(name)),
+        a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
+        a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
+        a(windows.START_OBJECT, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
+        a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), a(windows.SIZE, bytes([56, 14])),
+        a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 14])),
+        a(windows.END_OBJECT),
+        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
+        a(windows.START_OBJECT, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG),
+        a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")), a(windows.WRITABLE, yes),
+        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Send"), a(windows.DEFAULT, yes),
+        a(windows.SELECT_ACTION, send),
+        a(windows.END_OBJECT), a(windows.END_OBJECT),
+        a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
+
+
+def list_window(rooms: list, message: str = "", response_id: bytes = b"") -> bytes:
+    """Which rooms there are, and a field to enter one."""
+    a, yes = fdo.atom, b"\1"
+    lines = [message, ""] if message else []
+    lines += [f"{name} ({people} {'person' if people == 1 else 'people'})" for name, people in rooms]
+    lines += ["", "Type the name of a room and click Enter. A new name opens a new room."]
+    go = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, ENTER), a(windows.CONTEXT_TAG, TYPED_TAG),
+                    a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    body = windows.text_bytes("\n".join(lines))
+    atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
+    atoms += [a(windows.PRESET_GID, windows.window_id("chatlist")),
+              a(windows.START_OBJECT, bytes([windows.WINDOW]) + b"Chat Rooms"),
+              a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
+              a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, 10]))]
+    atoms += [a(windows.APPEND, body[i:i + windows.TEXT_CHUNK]) for i in range(0, len(body), windows.TEXT_CHUNK)]
+    return fdo.stream(
+        *atoms, a(windows.END_DATA),
+        a(windows.START_SIBLING, bytes([windows.EDIT]) + b"Room:"), a(windows.TAG, TYPED_TAG),
+        a(windows.SIZE, bytes([MAX_NAME + 4, 1]) + MAX_NAME.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
+        a(windows.WRITABLE, yes), a(windows.APPEND, LOBBY.encode()), a(windows.END_DATA),
+        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Enter"), a(windows.DEFAULT, yes),
+        a(windows.SELECT_ACTION, go), a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))

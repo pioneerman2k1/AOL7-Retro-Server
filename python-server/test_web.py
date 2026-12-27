@@ -1,0 +1,231 @@
+import http.server
+import threading
+import unittest
+from unittest import mock
+
+import fdo
+import p3
+import tunnel
+import web
+from test_server import client, frames, signed_on
+from test_tunnel import Caller
+from tunnel import ACK, SYN, Network
+
+
+def get(url, *more):
+    return "\r\n".join([f"GET {url} HTTP/1.0", *more, "", ""]).encode()
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    """A small web site on this PC."""
+
+    def do_GET(self):
+        self.server.seen.append((self.path, dict(self.headers)))
+        status, headers, body = self.server.pages.get(self.path, (404, {}, b"nothing"))
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["content-length"]))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"got " + body)
+
+    def log_message(self, *args):
+        pass
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+        self.site.seen, self.site.pages = [], {}
+        threading.Thread(target=self.site.serve_forever, daemon=True).start()
+        self.addCleanup(self.site.server_close)
+        self.addCleanup(self.site.shutdown)
+        self.web = web.Web(web.LIVE)
+        self.asked = []
+
+        def connect(scheme, host, port, deadline):
+            self.asked.append((scheme, host, port))
+            if scheme == "https":
+                raise OSError("no https here")
+            link = web.http.client.HTTPConnection(host, port, timeout=5)
+            link.sock = web.socket.create_connection(self.site.server_address, 5)
+            return link
+
+        patch = mock.patch.object(web, "connect", connect)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def page(self, path, *more):
+        head, _, body = self.web.answer(get("http://site.example" + path, *more)).partition(b"\r\n\r\n")
+        return head.decode(), body
+
+    def test_page_and_what_is_passed_on(self):
+        self.site.pages["/a?b=c"] = 200, {"Content-Type": "text/plain", "X-Other": "1"}, b"hello"
+        head, body = self.page("/a?b=c", "Cookie: x=1", "Proxy-Authorization: secret", "User-Agent: old")
+        self.assertEqual(body, b"hello")
+        self.assertIn("content-length: 5", head)
+        self.assertNotIn("X-Other", head)
+        sent = {k.lower(): v for k, v in self.site.seen[0][1].items()}
+        self.assertEqual((sent["cookie"], sent["user-agent"], sent["host"]), ("x=1", "old", "site.example"))
+        self.assertNotIn("proxy-authorization", sent)
+
+    def test_https_is_tried_first_and_not_again_for_a_while(self):
+        self.page("/")
+        self.page("/")
+        self.assertEqual([scheme for scheme, *_ in self.asked], ["https", "http", "http"])
+
+    def test_links_and_cookies_work_without_https(self):
+        self.site.pages["/"] = 200, {"Content-Type": "text/html", "Set-Cookie": "a=1; Secure; Path=/; SameSite=None"}, \
+            b'<html><a href="https://site.example/x">'
+        head, body = self.page("/")
+        self.assertIn(b'"http://site.example/x"', body)
+        self.assertIn("set-cookie: a=1; Path=/", head)
+        self.assertNotIn("Secure", head)
+
+    def test_redirects(self):
+        self.site.pages["/old"] = 302, {"Location": "https://site.example/new"}, b""
+        self.site.pages["/loop"] = 301, {"Location": "https://site.example/loop"}, b""
+        self.assertIn("location: http://site.example/new", self.page("/old")[0])
+        self.assertIn(b"in circles", self.page("/loop")[1])
+
+    def test_form(self):
+        raw = b"POST http://site.example/f HTTP/1.0\r\nContent-Length: 3\r\n\r\na=b"
+        self.assertTrue(self.web.answer(raw).endswith(b"got a=b"))
+
+    def test_too_large(self):
+        self.site.pages["/"] = 200, {}, b"x" * 2000
+        with mock.patch.object(web, "MAX_PAGE", 1000):
+            self.assertIn(b"too large", self.page("/")[1])
+
+    def test_saved_pages(self):
+        self.web.mode = "1999"
+        saved = "/web/19990701id_/http://site.example/"
+        self.site.pages[saved] = 302, {"Location": "http://web.archive.org/web/19990423id_/http://site.example:80/"}, b""
+        self.site.pages["/web/19990423id_/http://site.example:80/"] = 200, {"Content-Type": "text/html"}, b"1999!"
+        self.assertEqual(self.page("/", "Cookie: private=1")[1], b"1999!")
+        self.assertNotIn("private", str(self.site.seen))
+        self.assertIn(b"no copy", self.page("/other")[1])
+
+    def test_saved_page_without_www_keeps_its_address(self):
+        self.web.mode = "2001"
+        self.site.pages["/web/20010701id_/http://www.site.example/"] = \
+            302, {"Location": "http://web.archive.org/web/20010702id_/http://site.example/"}, b""
+        self.site.pages["/web/20010702id_/http://site.example/"] = 200, {"Content-Type": "text/html"}, b"2001!"
+        self.assertTrue(self.web.answer(get("http://www.site.example/")).endswith(b"2001!"))
+
+
+class SafetyTests(unittest.TestCase):
+    def test_only_public_addresses(self):
+        for ip in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
+                   "192.0.2.1", "224.0.0.1", "255.255.255.255"):
+            with self.subTest(ip), mock.patch("socket.create_connection") as connect:
+                self.assertIn(b"public internet", web.Web(web.LIVE).answer(get(f"http://{ip}/")))
+                connect.assert_not_called()
+
+    def test_name_that_leads_inside(self):
+        inside = [(2, 1, 6, "", ("192.168.1.1", 80))]
+        with mock.patch("socket.getaddrinfo", return_value=inside), mock.patch("socket.create_connection") as connect:
+            self.assertIn(b"public internet", web.Web(web.LIVE).answer(get("http://trick.example/")))
+            connect.assert_not_called()
+
+    def test_connects_to_the_address_that_was_checked(self):
+        outside = [(2, 1, 6, "", ("8.8.8.8", 80))]
+        with mock.patch("socket.getaddrinfo", return_value=outside) as lookup, \
+                mock.patch("socket.create_connection") as connect:
+            web.connect("http", "site.example", 80, web.time.monotonic() + 9)
+        self.assertEqual((lookup.call_count, connect.call_args[0][0]), (1, ("8.8.8.8", 80)))
+
+    def test_refused(self):
+        live = web.Web(web.LIVE)
+        for request in (get("http://site.example:22/"), get("ftp://site.example/"), get("nonsense"), b"\r\n\r\n",
+                        b"CONNECT site.example:443 HTTP/1.0\r\n\r\n", b"PUT http://site.example/ HTTP/1.0\r\n\r\n",
+                        get("http://site.example:x/"), get("http://[/")):
+            with self.subTest(request), mock.patch("socket.create_connection") as connect:
+                self.assertIn(b"Page Not Available", live.answer(request))
+                connect.assert_not_called()
+
+    def test_what_aol_sends_by_itself_goes_nowhere(self):
+        with mock.patch("socket.getaddrinfo") as lookup:
+            answer = web.Web(web.LIVE).answer(b"POST http://absync.aol.com/sync HTTP/1.0\r\nContent-Length: 1\r\n\r\nx")
+        self.assertTrue(answer.startswith(b"HTTP/1.0 404"))
+        lookup.assert_not_called()
+
+    def test_off_unless_asked_for(self):
+        answer = web.Web().answer(get("http://site.example/"))
+        self.assertIn(b"turned off", answer)
+        self.assertTrue(answer.startswith(b"HTTP/1.0 404"))  # or a missing script would be run as one
+        self.assertGreater(len(answer), 1024)
+
+
+class TextTests(unittest.TestCase):
+    def test_modern_pages_are_simplified_and_old_ones_kept(self):
+        body = b"<p style='x' onclick=\"y\">Hi</p><script>bad()</script><style>p{}</style><noscript>plain</noscript>"
+        self.assertEqual(web.simplify(b"<!DOCTYPE html>" + body), b"<!DOCTYPE html><p>Hi</p>plain")
+        self.assertEqual(web.simplify(b"<html>" + body), b"<html>" + body)
+
+    def test_addresses_typed_as_keywords(self):
+        for typed, url in (("www.example.org", "http://www.example.org"), ("example.com/a", "http://example.com/a"),
+                           ("HTTP://x.example/", "HTTP://x.example/"), ("welcome", ""), ("web help", ""), ("", "")):
+            self.assertEqual(web.address(typed), url)
+
+    def test_whole(self):
+        self.assertFalse(web.whole(b"GET / HTTP/1.0\r\n"))
+        self.assertFalse(web.whole(b"POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\nab"))
+        self.assertTrue(web.whole(b"POST / HTTP/1.0\r\nContent-Length: 3\r\n\r\nabc"))
+
+    def test_mode(self):
+        self.assertEqual([web.mode(m) for m in ("off", "live", "1999")], ["off", "live", "1999"])
+        for wrong in ("on", "1950", "99", ""):
+            self.assertRaises(ValueError, web.mode, wrong)
+
+
+class Line:
+    """One caller's share of a network: only the packets for its own port."""
+
+    def __init__(self, net, port):
+        self.net, self.port, self.receive = net, port, net.receive
+
+    def take(self):
+        packets = self.net.take()
+        mine = [p for p in packets if tunnel.read(p)[1][1] == self.port]
+        assert len(mine) == len(packets), "somebody else's packets"
+        return mine
+
+
+class InAolTests(unittest.TestCase):
+    def test_settings_have_the_shape_of_aols_own_record(self):
+        data = dict(fdo.decode(web.settings()))[web.names.APPEND]
+        words = data[2:].split(b"\0")
+        self.assertEqual((int.from_bytes(data[:2], "little"), len(words)), (14, 15))
+        self.assertEqual(words[:4], [b"proxHTTP", b"192.0.2.1", b"portHTTP", b"11523"])
+
+    def test_many_visits_at_once_beside_messaging(self):
+        link = signed_on()
+        chat = Caller(Line(link.tunnel, 1029), 1029).connect()
+        callers = [Caller(Line(link.tunnel, port), port, there=tunnel.WEB_PORT).connect() for port in range(1030, 1036)]
+        for caller in callers:
+            link.tunnel.receive(tunnel.packet(caller.me, caller.there, caller.seq, caller.expected, ACK, get(web.START)))
+            caller.seq += len(get(web.START))
+        link.web.workers.shutdown(wait=True)
+        packets = [p for f in frames(link.flush()) for _, p in tunnel.fields(f.payload[2:])]
+        for caller in callers:
+            data = b"".join(tunnel.read(p)[6] for p in packets if tunnel.read(p)[1] == caller.me)
+            self.assertIn(b"turned off", data)
+        self.assertEqual(link.tunnel.messaging.peer, chat.me)
+
+    def test_limit_on_visits(self):
+        net = Network(None, lambda link: None)
+        for port in range(2000, 2000 + tunnel.MAX_VISITS + 5):
+            net.receive(tunnel.packet((tunnel.AOL, port), (tunnel.SERVER, tunnel.WEB_PORT), 1, 0, SYN))
+        self.assertEqual(len(net.visits), tunnel.MAX_VISITS)
+        net.drop()
+        self.assertEqual(net.visits, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

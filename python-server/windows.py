@@ -3,13 +3,16 @@ import zlib
 
 import fdo
 
-GROUP, WINDOW, BUTTON, VIEW, EDIT = 0, 1, 6, 8, 9  # object types
+GROUP, WINDOW, LIST, BUTTON, VIEW, EDIT = 0, 1, 4, 6, 8, 9  # object types
 START_OBJECT, START_SIBLING, END_OBJECT, CLOSE = (1, 0), (1, 1), (1, 2), (1, 3)
 RESPONSE_ID = (1, 7)     # ties a reply to the request that asked for it
 CONTEXT_GID = (1, 9)     # select a window by its id
 CONTEXT_TAG, END_CONTEXT = (1, 10), (1, 29)  # select a field by its tag, and leave it
 UPDATE, APPEND, PRESET_GID, END_DATA = (1, 17), (1, 20), (1, 22), (1, 73)
+REPLACE, FOCUS = (1, 21), (1, 53)
 SELECT_ACTION = (2, 4)   # what a button does
+CRITERION, ACTION = (2, 0), (2, 3)  # what happens on another event
+CLOSING = b"\2"
 SEND_TOKEN_ARG = (14, 12)
 ORIENTATION, SIZE, POSITION = (16, 8), (16, 23), (16, 64)
 DEFAULT, TAG, TITLE_LEFT, HIDE_TYPING, WRITABLE = (16, 2), (16, 11), (16, 17), (16, 34), (16, 39)

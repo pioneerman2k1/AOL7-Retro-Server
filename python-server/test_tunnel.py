@@ -22,12 +22,13 @@ class Echo:
 class Caller:
     """AOL's side of one connection."""
 
-    def __init__(self, link, port=1030, window=8192):
+    def __init__(self, link, port=1030, window=8192, there=PORT):
+        self.there = SERVER, there
         self.link, self.me, self.window = link, (AOL, port), window
         self.seq, self.expected, self.got, self.flags = 0xFFFFFFF0, 0, b"", 0  # near the wrap on purpose
 
     def send(self, flags, data=b""):
-        raw = bytearray(packet(self.me, (SERVER, PORT), self.seq, self.expected, flags, data))
+        raw = bytearray(packet(self.me, self.there, self.seq, self.expected, flags, data))
         raw[34:36] = self.window.to_bytes(2, "big")
         raw[36:38] = b"\0\0"
         raw[36:38] = tunnel.checksum(bytes(raw[12:20]) + b"\0\x06" + (len(raw) - 20).to_bytes(2, "big") + raw[20:]).to_bytes(2, "big")
@@ -42,7 +43,7 @@ class Caller:
             for raw in packets:
                 number += 1
                 source, target, seq, ack, flags, _, data = read(raw)
-                assert (source, target) == ((SERVER, PORT), self.me)
+                assert (source, target) == (self.there, self.me)
                 if lose(number):
                     continue
                 self.flags |= flags

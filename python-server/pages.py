@@ -32,14 +32,18 @@ def keywords() -> list:
     return sorted(path.stem for path in FOLDER.glob("*.txt"))
 
 
+def listing() -> str:
+    """Every keyword that does something, one per line. The chat rooms have no page."""
+    return "\n".join(f"  {k}" for k in sorted({*keywords(), "chat"}))
+
+
 def load(keyword: str, name: str):
     """Return (key, title, text) or None. Case and spaces in the keyword do not matter."""
     key = re.sub(r"[^a-z0-9]", "", keyword.lower())
     if key not in keywords():
         return None
     title, _, text = (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")
-    listing = "\n".join(f"  {k}" for k in keywords())
-    fill = lambda s: s.strip().replace("{keywords}", listing).replace("{name}", name)
+    fill = lambda s: s.strip().replace("{keywords}", listing()).replace("{name}", name)
     return key, fill(title), fill(text)
 
 
@@ -50,7 +54,7 @@ def open_page(keyword: str, name: str, response_id: bytes = b"") -> list:
         shown = keyword.strip()[:40]
         found = ("notfound", "Keyword Not Found",
                  f'There is no page for "{shown}" on this server.\n\nTry one of these:\n'
-                 + "\n".join(f"  {k}" for k in keywords()))
+                 + listing())
     key, title, text = found
     buttons = [(k.capitalize(), k) for k in keywords() if k != key][:MAX_BUTTONS]
     return [windows.close(key), windows.page(key, title, text, buttons, response_id)]

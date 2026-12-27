@@ -1,0 +1,353 @@
+"""The web, for a browser from 2001.
+
+AOL shows web pages with the Internet Explorer of the old PC and sends every request to
+a proxy named in its own database. At sign-on the server puts itself there, at an address
+inside AOL's main connection (see tunnel.py). It fetches pages with today's encryption and
+returns them as plain http. Only public addresses can be reached, never the network the
+server is in.
+"""
+import html
+import http.client
+import ipaddress
+import re
+import socket
+import ssl
+import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote, urljoin, urlsplit
+
+import fdo
+import names
+import tunnel
+
+OFF, LIVE = "off", "live"         # or a year: pages as the Internet Archive saved them then
+ARCHIVE = "web.archive.org"
+START = "http://start.test/"      # answered here; .test never exists on the internet
+OWN = ("absync.aol.com", "sa.payment.aol.com")  # AOL calls these by itself (address book, payments): never passed on
+OPEN = (48, 15)                   # opens AOL's browser at an address
+SETTINGS = [bytes.fromhex(n) for n in ("14000080", "14000081", "14000058")]  # AOL's records for the proxy
+PORTS = (80, 8080)
+CONNECT_WAIT, READ_WAIT, TOTAL_WAIT = 8, 20, 60  # seconds
+PLAIN_TIME = 600                  # before https is tried again with a site that did not have it
+MAX_REQUEST = 1 << 20
+MAX_PAGE = 4 << 20
+MAX_REDIRECTS = 6
+WORKERS = 24                      # pages fetched at the same time, for all members together
+PASS_ON = ("accept", "accept-language", "authorization", "content-type", "cookie", "if-modified-since", "if-none-match",
+           "referer", "user-agent")
+PASS_BACK = ("content-type", "content-disposition", "last-modified", "etag", "expires", "cache-control", "pragma",
+             "www-authenticate")
+TEXT = re.compile(r"text/(html|css|javascript)|application/(x-)?javascript|application/xhtml")
+SAVED = re.compile(r"https?://web\.archive\.org/web/\d+id_/(.+)")
+
+
+def mode(text: str) -> str:
+    """For the command line: off, live or a year."""
+    if text not in (OFF, LIVE) and not re.fullmatch(r"199[6-9]|20\d\d", text):
+        raise ValueError(text)
+    return text
+
+
+class Problem(Exception):
+    """A page that cannot be shown; the text is for the member."""
+
+
+def settings() -> bytes:
+    """Make this server AOL's proxy. A record is a count, then that many texts."""
+    host, port = ".".join(map(str, tunnel.SERVER)), str(tunnel.WEB_PORT)
+    words = ["proxHTTP", host, "portHTTP", port, "proxOpt", host, "proxHTTPS", host, "portHTTPS", port,
+             "proxIE3HTTPS", host, "portIE3HTTPS", port]
+    data = len(words).to_bytes(2, "little") + b"".join(w.encode() + b"\0" for w in words)
+    a = fdo.atom
+    return fdo.stream(*(atom for record in SETTINGS for atom in
+                        (a(names.KIND, b"t"), a(names.START, record), a(names.APPEND, data), a(names.END))))
+
+
+def address(text: str) -> str:
+    """The web address in what somebody typed as a keyword, or ""."""
+    text = text.strip(" \0")
+    if re.match(r"https?://[^\s]+$", text, re.I):
+        return text
+    if re.match(r"(www\.[^\s/]+|[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|edu|gov|info|co\.uk))(/[^\s]*)?$", text, re.I):
+        return "http://" + text
+    return ""
+
+
+def open_browser(url: str) -> bytes:
+    return fdo.stream(fdo.atom(OPEN, url.encode("latin-1", "replace")), fdo.atom(fdo.WAIT_OFF))
+
+
+def public(host: str, port: int) -> str:
+    """An address of this host that is on the public internet."""
+    try:
+        found = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise Problem("The Internet Archive cannot be reached." if host == ARCHIVE else
+                      f"There is no web site called {host}.") from None
+    for *_, (ip, _) in found:
+        parsed = ipaddress.ip_address(ip)
+        if parsed.is_global and not parsed.is_multicast:
+            return ip
+    raise Problem("This address is not on the public internet.")
+
+
+def connect(scheme: str, host: str, port: int, deadline: float) -> http.client.HTTPConnection:
+    """Connects to the very address that was checked, so a second lookup cannot lead elsewhere."""
+    ip, wait = public(host, port), min(CONNECT_WAIT, max(1, deadline - time.monotonic()))
+    link = http.client.HTTPConnection(host, port, timeout=wait)
+    link.sock = socket.create_connection((ip, port), wait)
+    if scheme == "https":
+        try:
+            link.sock = ssl.create_default_context().wrap_socket(link.sock, server_hostname=host)
+        except OSError:
+            link.sock.close()
+            raise
+    link.sock.settimeout(READ_WAIT)
+    return link
+
+
+class Web:
+    """Fetches pages. Used by all connections at once."""
+
+    def __init__(self, mode: str = OFF):
+        self.mode = mode
+        self.plain = {}  # host without working https -> when to try again
+        self.workers = ThreadPoolExecutor(WORKERS, "web")
+
+    def answer(self, request: bytes) -> bytes:
+        """The whole reply to one request of the browser."""
+        try:
+            method, url, headers, body = parse(request)
+            if self.mode == OFF:
+                raise Problem("The web is turned off on this server.")
+            if method == "CONNECT":
+                raise Problem("Type the address with http:// instead of https://. The server still uses encryption.")
+            if urlsplit(url).hostname in OWN:
+                return reply(404, "Not Found", {}, b"")
+            if urlsplit(url).hostname == urlsplit(START).hostname:
+                return reply(200, "OK", {"content-type": "text/html"}, start_page(self.mode))
+            if method not in ("GET", "HEAD", "POST"):
+                raise Problem("The browser asked for something this server does not support.")
+            return self._fetch(method, url, headers, body)
+        except Problem as problem:
+            return error_page(str(problem))
+        except (OSError, http.client.HTTPException, ValueError):
+            return error_page("The web site did not answer, or not in a way this server understands.")
+
+    def _fetch(self, method, url, headers, body) -> bytes:
+        deadline = time.monotonic() + TOTAL_WAIT
+        if self.mode != LIVE:
+            if method == "POST":
+                raise Problem("Forms do not work on saved pages.")
+            headers = {k: v for k, v in headers.items() if k in ("accept", "user-agent")}
+            return self._saved(method, url, headers, deadline)
+        status, reason, got, data = self._load(method, url, headers, body, deadline)
+        if where := got.get("location"):
+            where = urljoin(url, where)
+            if same(where, url) and method != "POST":  # only from http to https or back, which the browser must not see
+                host = urlsplit(url).hostname
+                if where.startswith("http:"):
+                    self._no_https(host)
+                    status, reason, got, data = self._load(method, url, headers, body, deadline)
+                    where = urljoin(url, got.get("location", ""))
+                if got.get("location") and same(where, url) and not got.get("set-cookie"):
+                    raise Problem("This web site sends the browser in circles.")
+            if got.get("location"):
+                got["location"] = plain_url(where)
+        return finish(status, reason, got, data)
+
+    def _no_https(self, host):
+        if len(self.plain) > 10000:
+            self.plain.clear()
+        self.plain[host] = time.monotonic() + PLAIN_TIME
+
+    def _load(self, method, url, headers, body, deadline):
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port or 80
+        path = quote(parts.path or "/", safe="/%:@!$&'()*+,;=~-._") + ("?" + quote(parts.query, safe="/%:@!$&'()*+,;=~-._?[]|") if parts.query else "")
+        link = None
+        if port == 80 and self.plain.get(host, 0) < time.monotonic():
+            try:
+                link = connect("https", host, 443, deadline)
+            except OSError:
+                self._no_https(host)
+        link = link or connect("http", host, port, deadline)
+        try:
+            link.request(method, path, body or None, {**headers, "accept-encoding": "identity", "connection": "close"})
+            answer = link.getresponse()
+            got = {}
+            for name, value in answer.getheaders():
+                got.setdefault(name.lower(), []).append(value)
+            cookies = got.pop("set-cookie", [])
+            got = {k: v[-1] for k, v in got.items()}
+            if cookies:
+                got["set-cookie"] = cookies
+            data = b""
+            while piece := answer.read1(65536):
+                data += piece
+                if len(data) > MAX_PAGE:
+                    raise Problem("This is too large for this server.")
+                if time.monotonic() > deadline:
+                    raise Problem("The web site took too long.")
+            return answer.status, answer.reason, got, unzip(data, got.get("content-encoding", ""))
+        finally:
+            link.close()
+
+    def _saved(self, method, url, headers, deadline) -> bytes:
+        """The page as the Internet Archive has it from around the chosen year."""
+        where = f"http://{ARCHIVE}/web/{self.mode}0701id_/{url}"
+        for _ in range(MAX_REDIRECTS):
+            status, reason, got, data = self._load(method, where, headers, b"", deadline)
+            if not got.get("location"):
+                if status == 404:
+                    raise Problem(f"The Internet Archive has no copy of this page from around {self.mode}.")
+                got = {k: v for k, v in got.items() if k == "content-type"}
+                return finish(status, reason, got, data)
+            where = urljoin(where, got["location"])
+            if not (found := SAVED.match(where)):
+                break
+            if not same(no_www(found[1]), no_www(url)):  # some pages reload themselves forever at the shorter name
+                return finish(302, "Found", {"location": plain_url(found[1])}, b"")
+        raise Problem("The saved copy of this page cannot be found.")
+
+
+def parse(request: bytes):
+    """(method, url, headers to pass on, body)"""
+    head, _, body = request.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    method, url, *_ = lines[0].split(" ") + [""]
+    headers = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        headers[name.strip().lower()] = value.strip()
+    if method != "CONNECT":
+        if url.startswith("/"):
+            url = "http://" + headers.get("host", "") + url
+        parts = urlsplit(url)
+        if parts.scheme != "http" or not parts.hostname:
+            raise Problem("This is not a web address.")
+        if (parts.port or 80) not in PORTS:
+            raise Problem("This server only opens web sites on the usual ports.")
+        url = parts._replace(netloc=parts.netloc.rpartition("@")[2], fragment="").geturl()
+    return method, url, {k: v for k, v in headers.items() if k in PASS_ON}, body
+
+
+def whole(request: bytes) -> bool:
+    """True once all of a request has arrived."""
+    head, end, body = request.partition(b"\r\n\r\n")
+    if not end:
+        return False
+    size = re.search(rb"(?im)^content-length:\s*(\d{1,9})\s*$", head)
+    return len(body) >= (int(size[1]) if size else 0)
+
+
+def plain_url(url: str) -> str:
+    return re.sub(r"(?i)^https:", "http:", url)
+
+
+def no_www(url: str) -> str:
+    return re.sub(r"(?i)^(https?://)www\.", r"\1", url)
+
+
+def same(one: str, two: str) -> bool:
+    """The same page, whether by http or https."""
+    def form(url):
+        parts = urlsplit(url)
+        port = parts.port if parts.port not in (80, 443) else None
+        return (parts.hostname or "").lower(), port, parts.path or "/", parts.query
+    return form(one) == form(two)
+
+
+def unzip(data: bytes, encoding: str) -> bytes:
+    """Some sites compress even when asked not to."""
+    if encoding.lower() not in ("gzip", "x-gzip") or not data:
+        return data
+    try:
+        text = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data, MAX_PAGE + 1)
+    except zlib.error:
+        raise Problem("This page could not be read.") from None
+    if len(text) > MAX_PAGE:
+        raise Problem("This is too large for this server.")
+    return text
+
+
+def simplify(page: bytes) -> bytes:
+    """Take out what a browser from 2001 trips over. Pages written for such browsers stay as they are."""
+    if not re.match(rb"(?is)(\xef\xbb\xbf)?\s*(<!--.*?-->\s*)*<!doctype\s+html\s*>", page[:4000]):
+        return page
+    for tag in (b"script", b"style", b"svg", b"template"):
+        page = re.sub(rb"(?is)<" + tag + rb"\b[^>]*>.*?</" + tag + rb"\s*>", b"", page)
+    page = re.sub(rb"(?i)</?noscript\b[^>]*>|<(link|source)\b[^>]*>", b"", page)
+    return re.sub(rb"""(?i)\s(style|srcset|on[a-z]+)\s*=\s*("[^"]*"|'[^']*')""", b"", page)
+
+
+def finish(status: int, reason: str, got: dict, data: bytes) -> bytes:
+    kind = got.get("content-type", "").lower()
+    if TEXT.match(kind):
+        data = re.sub(rb"(?i)https:(//|\\/\\/)", rb"http:\1", data)
+        if "html" in kind:
+            data = simplify(data)
+    back = {k: v for k, v in got.items() if k in PASS_BACK or k == "location"}
+    back["set-cookie"] = [re.sub(r"(?i);\s*(secure|samesite=\w+|partitioned|priority=\w+)(?=;|$)", "", c)
+                          for c in got.get("set-cookie", [])]
+    return reply(status, reason, back, data)
+
+
+def reply(status: int, reason: str, headers: dict, data: bytes) -> bytes:
+    lines = [f"HTTP/1.0 {status} {reason}"]
+    for name, value in headers.items():
+        lines += [f"{name}: {v}" for v in (value if isinstance(value, list) else [value])]
+    lines += [f"content-length: {len(data)}", "connection: close", "proxy-connection: close"]
+    head = "\r\n".join(re.sub(r"[\r\n]+", " ", line) for line in lines)
+    return head.encode("latin-1", "replace") + b"\r\n\r\n" + data
+
+
+def error_page(text: str) -> bytes:
+    # an error status, so a missing script is not run; long, because Internet Explorer hides short error pages
+    page = f"<html><head><title>Page Not Available</title></head><body><h2>Page Not Available</h2><p>{html.escape(text)}</p></body></html>" + " " * 1024
+    return reply(404, "Not Found", {"content-type": "text/html", "cache-control": "no-cache", "expires": "0"},
+                 page.encode("ascii", "xmlcharrefreplace"))
+
+
+def start_page(mode: str) -> bytes:
+    about = ("Pages come from today's web. Many are too modern for this browser; these two are made for old ones:"
+             if mode == LIVE else f"Pages come from the Internet Archive, as they were around {html.escape(mode)}. Try:")
+    links = (("frogfind.com", "search"), ("68k.news", "news")) if mode == LIVE else (
+        ("www.aol.com", ""), ("www.yahoo.com", ""), ("www.google.com", ""))
+    items = "".join(f'<li><a href="http://{site}/">{site}</a> {what}</li>' for site, what in links)
+    return (f"<html><head><title>The Web</title></head><body><h2>The Web</h2><p>Type an address at the top of the AOL window."
+            f"</p><p>{about}</p><ul>{items}</ul></body></html>").encode("ascii", "xmlcharrefreplace")
+
+
+class Visit:
+    """One connection of the browser: a request and its reply. ``send`` may be called from any thread
+    and gets the reply, then None."""
+
+    def __init__(self, web: Web, send):
+        self.web, self.send, self.request, self.asked = web, send, b"", False
+
+    def feed(self, data: bytes):
+        if self.asked:
+            return
+        self.request += data
+        if len(self.request) > MAX_REQUEST:
+            self.asked = True
+            self.send(error_page("This is too large to send."))
+            self.send(None)
+        elif whole(self.request):
+            self.asked = True
+            self.web.workers.submit(self._work)
+
+    def _work(self):
+        if self.send:
+            try:
+                answer = self.web.answer(self.request)
+            except Exception:  # whatever a web site sends, the browser gets an answer
+                answer = error_page("This page could not be read.")
+            if send := self.send:
+                send(answer)
+                send(None)
+
+    def leave(self):
+        self.send = None

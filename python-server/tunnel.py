@@ -1,14 +1,16 @@
 """The other end of the private network AOL runs inside its main connection.
 
 AOL gives its own network adapter an address we choose and sends whole IP packets
-through the main connection. This answers one TCP service there, messaging, with just
-enough TCP for it. Nothing is ever passed on to a real network.
+through the main connection. This answers two TCP services there, messaging and the web
+proxy, with just enough TCP for them. Nothing is ever passed on to a real network.
 """
 import secrets
 import struct
 import time
 
 AOL, SERVER, PORT = bytes([192, 0, 2, 2]), bytes([192, 0, 2, 1]), 5190  # a range reserved for examples
+WEB_PORT = 11523  # AOL uses this one for http whatever its settings say
+WEB_PORTS = (WEB_PORT, 8080)
 FIN, SYN, RST, PSH, ACK = 1, 2, 4, 8, 16
 TCP = 6
 WINDOW = 16384
@@ -16,6 +18,8 @@ SEGMENT = 536  # every TCP accepts this much; larger sizes would have to be nego
 RESEND = 3     # seconds without an answer
 MAX_RESENDS = 10
 MAX_WAITING = 1 << 20  # bytes queued for a client that does not read
+MAX_PAGES = 5 << 20    # the same for one connection to the web proxy
+MAX_VISITS = 32        # connections to the web proxy at once
 
 
 def field(kind: int, data: bytes) -> bytes:
@@ -71,12 +75,13 @@ def read(raw: bytes):
 
 
 class Tunnel:
-    """One client's messaging connection. ``connected()`` returns an object with feed() and leave().
+    """One connection at a time to one service. ``connected()`` returns an object with feed() and leave().
     Not thread-safe: use it only from the thread that serves this client."""
 
-    def __init__(self, connected, clock=time.monotonic):
-        self.connected, self.clock = connected, clock
+    def __init__(self, connected, clock=time.monotonic, port=PORT, most=MAX_WAITING):
+        self.connected, self.clock, self.port, self.most = connected, clock, port, most
         self.service = None
+        self.session = None   # for the owner: marks what belongs to the current connection
         self.peer = None      # (address, port) of the current connection
         self.out = []         # packets to send
         self.unsent = b""     # data from the first unanswered byte on
@@ -94,7 +99,7 @@ class Tunnel:
         if not (found := read(raw)):
             return
         peer, target, seq, ack, flags, window, data = found
-        if target != (SERVER, PORT) or peer[0] != AOL:
+        if target != (SERVER, self.port) or peer[0] != AOL:
             return
         if flags & RST:
             if peer == self.peer:
@@ -150,7 +155,7 @@ class Tunnel:
     def write(self, data: bytes):
         if not self.peer or not self.open or self.ending:
             return
-        if len(self.unsent) + len(data) > MAX_WAITING:
+        if len(self.unsent) + len(data) > self.most:
             return self.drop()
         self.unsent += data
         self._push()
@@ -189,7 +194,7 @@ class Tunnel:
         self._push()
 
     def _send(self, seq, flags, data=b""):
-        self.out.append(packet((SERVER, PORT), self.peer, seq, self.expected, flags, data))
+        self.out.append(packet((SERVER, self.port), self.peer, seq, self.expected, flags, data))
 
     def _leave(self):
         service, self.service = self.service, None
@@ -199,3 +204,45 @@ class Tunnel:
     def drop(self):
         self.peer = None
         self._leave()
+
+
+class Network:
+    """Everything one client reaches in there: messaging, and the web proxy with many connections at once.
+    ``visited(link)`` returns the service for a new connection to the proxy."""
+
+    def __init__(self, connected, visited, clock=time.monotonic):
+        self.messaging, self.visited, self.clock = Tunnel(connected, clock), visited, clock
+        self.visits = {}  # both ports of the connection -> Tunnel
+
+    def receive(self, raw: bytes):
+        if len(raw) < 40 or (there := int.from_bytes(raw[22:24], "big")) not in WEB_PORTS or raw[0] != 0x45:
+            return self.messaging.receive(raw)
+        port, fresh = raw[20:24], raw[33] & (SYN | ACK | RST) == SYN
+        if port not in self.visits:
+            link = Tunnel(None, self.clock, there, MAX_PAGES)
+            link.connected = lambda: self.visited(link)
+            if fresh and len(self.visits) >= MAX_VISITS:
+                return  # the client asks again in a few seconds
+            self.visits[port] = link
+        self.visits[port].receive(raw)
+
+    def take(self) -> list:
+        out = self.messaging.take()
+        for port, link in list(self.visits.items()):
+            out += link.take()
+            if link.peer is None:
+                del self.visits[port]
+        return out
+
+    @property
+    def waiting(self) -> bool:
+        return any(link.waiting for link in (self.messaging, *self.visits.values()))
+
+    def tick(self):
+        for link in (self.messaging, *self.visits.values()):
+            link.tick()
+
+    def drop(self):
+        for link in (self.messaging, *self.visits.values()):
+            link.drop()
+        self.visits.clear()

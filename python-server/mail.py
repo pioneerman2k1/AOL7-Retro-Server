@@ -1,0 +1,298 @@
+"""Mail between members of this server, kept in mail.db.
+
+AOL's own windows do the work: its mail module (MIP.TOL) fills the mailbox from the
+atoms of group 9 and opens messages from those of group 17. Nothing goes to or comes
+from the internet.
+"""
+import sqlite3
+import threading
+import time
+import zlib
+from pathlib import Path
+
+import fdo
+from accounts import key
+
+FILE = Path(__file__).with_name("mail.db")
+# requests from AOL
+LISTS = {b"m7": "new", b"m9": "old", b"m8": "sent"}
+OPEN, CHANGE, SEND, STATUS, UNSEND = b"m3", b"m2", b"mN", b"oS", b"oR"
+# mailbox atoms
+LIST, LIST_END, ROW, ROW_END, ROW_ID = (9, 3), (9, 4), (9, 5), (9, 6), (9, 10)
+ROW_FLAGS, ROW_TEXT, ROW_TAB, ROW_DATE = (9, 27), (9, 34), (9, 35), (9, 36)
+# message atoms
+START, END, DONE, PROBLEM, FAILED = (17, 0), (17, 2), (17, 4), (17, 5), (17, 6)
+ADDRESS, SUBJECT, BODY, ID, SENDER, DATE = (17, 9), (17, 10), (17, 11), (17, 14), (17, 15), (17, 16)
+KIND, WHICH, WHAT = (17, 19), (17, 43), (17, 44)
+ATTACHED = (17, 7)  # an attached file; its name (17,21) and size (17,22) follow
+TYPE = (0, 22)  # the kind of data in the next atom
+LARGE, LARGE_PART, LARGE_END = (0, 4), (0, 5), (0, 6)  # one atom cut into pieces
+TEXT, PACKED_TEXT = b"\x40\0", b"\x44\0"
+TO, CC, BCC = 0, 1, 2
+
+PLAY = (13, 15)  # one of AOL's own sounds, by name
+ABOUT = (0, 14)  # the message that STATUS and UNSEND ask about
+MAIN_WINDOW, NEW_MAIL, NO_NEW_MAIL = b"\1", b"\x80", b"\x81"  # AOL's own actions: "You've Got Mail"
+
+KEEP_NEW, READ, DELETE, DELETE_SENT = 2, 3, 4, 6  # what CHANGE asks for
+
+DAY_ONLY = b"\x10"  # shown in front of a date: leave out the time of day
+
+MAX_BODY = 256 * 1024
+MAX_UPLOAD = 2 * MAX_BODY  # of one message, before unpacking
+MAX_PEOPLE = 50
+MAX_BOX = 500       # messages in one member's mailbox, all lists together
+CHUNK = 200
+
+
+class Refused(Exception):
+    """A message that cannot be sent; the text is shown to its writer."""
+
+
+class Draft:
+    """Collects one outgoing message, which arrives in several requests."""
+
+    def __init__(self):
+        self.people = {TO: [], CC: [], BCC: []}
+        self.subject = ""
+        self.body = b""
+        self.finished = self.has_file = False
+        self._kind, self._type, self._large, self._size = TO, b"", None, 0
+
+    def add(self, stream: bytes):
+        self._size += len(stream)
+        if self._size > MAX_UPLOAD:
+            raise Refused("This message is too long.")
+        try:
+            atoms = fdo.decode(stream)
+        except ValueError:
+            raise Refused("This message could not be read. Files cannot be attached on this server.") from None
+        for kind, data in atoms:
+            if kind == LARGE:
+                self._large, self._type = [tuple(data[:2]), b"", self._type], b""
+            elif kind in (LARGE_PART, LARGE_END) and self._large:
+                self._large[1] += data
+                if kind == LARGE_END:
+                    (whole, value, self._type), self._large = self._large, None
+                    self._atom(whole, value)
+            else:
+                self._atom(kind, data)
+
+    def _atom(self, kind: tuple, data: bytes):
+        if kind == TYPE:
+            self._type = data
+            return
+        if kind == KIND:
+            self._kind = int.from_bytes(data, "big")
+        elif kind == ADDRESS and self._kind in self.people:
+            self.people[self._kind].append(_line(data))
+        elif kind == SUBJECT:
+            self.subject = _line(data)[:200]
+        elif kind == BODY:
+            self.body += _unpack(data) if self._type[:1] == PACKED_TEXT[:1] else data
+            if len(self.body) > MAX_BODY:
+                raise Refused("This message is too long.")
+        elif kind == ATTACHED:
+            self.has_file = True
+        elif kind == END:
+            self.finished = True
+        self._type = b""
+
+
+def _line(data: bytes) -> str:
+    return " ".join(data.decode("latin-1").replace("\0", " ").split())
+
+
+def _unpack(data: bytes) -> bytes:
+    unpacker = zlib.decompressobj()
+    try:
+        text = unpacker.decompress(data, MAX_BODY + 1)
+    except zlib.error:
+        raise Refused("This message could not be read.") from None
+    return text
+
+
+class Mail:
+    """Everyone's mailboxes. Used by the threads of all connections."""
+
+    def __init__(self, path=":memory:"):
+        self.lock = threading.Lock()
+        self.online = {}  # account key -> function that sends a request to that member's AOL
+        if path != ":memory:":
+            Path(path).touch(mode=0o600)
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.executescript("""
+            create table if not exists message (id integer primary key autoincrement, sender text, recipients text,
+                                                copies text, subject text, sent integer, body blob);
+            create table if not exists box (owner text, message integer, list text, read integer default 0,
+                                            primary key (owner, message, list));
+        """)
+
+    def __del__(self):
+        self.db.close()
+
+    def send(self, sender: str, draft: Draft, members: dict) -> list:
+        """Deliver a message. ``members`` maps account keys to screen names. Returns the receivers' keys."""
+        if draft.has_file:
+            raise Refused("Not sent. Files cannot be attached on this server. Remove the file and send again.")
+        wanted = [name for people in draft.people.values() for name in people]
+        if not wanted:
+            raise Refused("Enter the screen name of someone to send this to.")
+        if len(wanted) > MAX_PEOPLE:
+            raise Refused(f"A message can go to at most {MAX_PEOPLE} people.")
+        unknown = [name for name in wanted if key(name) not in members]
+        if unknown:
+            raise Refused("Not sent. There is no member here called " + ", ".join(unknown)[:200] + ".")
+        shown = [", ".join(members[key(n)] for n in draft.people[kind]) for kind in (TO, CC)]
+        receivers = list(dict.fromkeys(key(name) for name in wanted))
+        with self.lock, self.db:
+            for owner in dict.fromkeys([*receivers, key(sender)]):
+                if self.db.execute("select count(*) from box where owner=?", (owner,)).fetchone()[0] >= MAX_BOX:
+                    raise Refused(f"Not sent. The mailbox of {members.get(owner, sender)} is full.")
+            message = self.db.execute("insert into message (sender, recipients, copies, subject, sent, body) values (?,?,?,?,?,?)",
+                                      (sender, *shown, draft.subject, now(), draft.body)).lastrowid
+            self.db.executemany("insert into box (owner, message, list) values (?,?,?)",
+                                [(owner, message, "new") for owner in receivers] + [(key(sender), message, "sent")])
+        for owner in receivers:
+            if tell := self.online.get(owner):
+                tell(b"aT" + notice(True))
+        return receivers
+
+    def join(self, owner: str, tell):
+        self.online[key(owner)] = tell
+
+    def leave(self, owner: str, tell):
+        """As on AOL, mail that was read moves to Old Mail at the end of a visit."""
+        if self.online.get(key(owner)) == tell:  # not if the same member signed on again elsewhere
+            del self.online[key(owner)]
+        with self.lock, self.db:
+            self.db.execute("update or replace box set list='old' where owner=? and list='new' and read>0", (key(owner),))
+
+    def lower_flag(self, owner: str):
+        """Once nothing in this member's mailbox is unread."""
+        tell = self.online.get(key(owner))
+        if tell and not self.unread(owner):
+            tell(b"aT" + notice(False))
+
+    def unread(self, owner: str) -> bool:
+        with self.lock:
+            return bool(self.db.execute("select 1 from box where owner=? and list='new' and read=0", (key(owner),)).fetchone())
+
+    def status(self, owner: str, number: int, members: dict) -> str:
+        """Who has read a message. Only its writer learns about hidden copies."""
+        with self.lock:
+            found = self.db.execute("select sender, recipients, copies from box join message on id = message"
+                                    " where owner=? and message=?", (key(owner), number)).fetchone()
+            seen = dict(self.db.execute("select owner, read from box where message=? and list!='sent'", (number,)))
+        if not found:
+            return "This message is no longer there."
+        people = [key(name) for names in found[1:] for name in names.split(", ") if name]
+        if key(found[0]) == key(owner):
+            people += seen
+        lines = []
+        for who in dict.fromkeys(people):
+            when = "Deleted" if who not in seen else "Not yet read"
+            if seen.get(who):
+                day = time.localtime(seen[who])
+                when = f"Read on {time.strftime('%B', day)} {day.tm_mday}, {day.tm_year}"
+            lines.append(f"{members.get(who, who)}: {when}")
+        return "\n".join(lines)
+
+    def unsend(self, owner: str, number: int) -> str:
+        """Take a message back while nobody has read it. Returns what to tell its writer."""
+        with self.lock, self.db:
+            if not self.db.execute("select 1 from box where owner=? and message=? and list='sent'", (key(owner), number)).fetchone():
+                return "Only mail that you sent can be taken back."
+            people = self.db.execute("select owner, read from box where message=? and list!='sent'", (number,)).fetchall()
+            if not people or any(read for _, read in people):
+                return "This message can no longer be taken back, because it has been read or deleted."
+            self.db.execute("delete from box where message=?", (number,))
+            self.db.execute("delete from message where id=?", (number,))
+        for who, _ in people:
+            self.lower_flag(who)
+        return "The message was taken back. It is gone the next time you open your mailbox."
+
+    def rows(self, owner: str, name: str) -> list:
+        """[(number, date, sender or receivers, subject, read)], newest first."""
+        with self.lock:
+            return self.db.execute(
+                f"select id, sent, {'recipients' if name == 'sent' else 'sender'}, subject, read from box join message"
+                " on id = message where owner=? and list=? order by id desc", (key(owner), name)).fetchall()
+
+    def open(self, owner: str, number: int):
+        """(sender, to, copies, subject, date, body), or None if this member has no such message."""
+        with self.lock, self.db:
+            found = self.db.execute("select sender, recipients, copies, subject, sent, body from box join message on id = message"
+                                    " where owner=? and message=?", (key(owner), number)).fetchone()
+            if found:
+                self.db.execute("update box set read=? where owner=? and message=? and list='new' and read=0", (now(), key(owner), number))
+            return found
+
+    def change(self, owner: str, number: int, what: int):
+        """Do what a button of the mailbox asks for. Returns False if that is not known."""
+        with self.lock, self.db:
+            where = (key(owner), number)
+            if what == KEEP_NEW:
+                self.db.execute("update or replace box set read=0, list='new' where owner=? and message=? and list!='sent'", where)
+            elif what == READ:
+                self.db.execute("update box set read=? where owner=? and message=? and list='new' and read=0", (now(), *where))
+            elif what == DELETE:
+                self.db.execute("delete from box where owner=? and message=? and list!='sent'", where)
+            elif what == DELETE_SENT:
+                self.db.execute("delete from box where owner=? and message=? and list='sent'", where)
+            else:
+                return False
+            self.db.execute("delete from message where id=? and id not in (select message from box)", (number,))
+            return True
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def notice(unread: bool) -> bytes:
+    atoms = [fdo.atom((1, 9), MAIN_WINDOW), fdo.atom((2, 1), NEW_MAIL if unread else NO_NEW_MAIL)]
+    return fdo.stream(*atoms, *([fdo.atom(PLAY, b"You've Got Mail")] if unread else []))
+
+
+def mailbox(rows: list) -> bytes:
+    """The answer to a request for one of the three lists."""
+    a = fdo.atom
+    atoms = [a(LIST)]
+    for number, sent, who, subject, read in rows:
+        atoms += [a(ROW, b"\0"), a(ROW_ID, number.to_bytes(4, "big")), a(ROW_FLAGS, bytes([bool(read)])),
+                  a(ROW_DATE, DAY_ONLY + _date(sent)), a(ROW_TAB), a(ROW_TEXT, _bytes(who[:60]) + b"\0"), a(ROW_TAB),
+                  a(ROW_TEXT, _bytes(subject[:100]) + b"\0"), a(ROW_END)]
+    return fdo.stream(*atoms, a(LIST_END), a(fdo.WAIT_OFF))
+
+
+def message(number: int, found: tuple) -> bytes:
+    sender, to, copies, subject, sent, body = found
+    a = fdo.atom
+    atoms = [a(START, bytes(4)), a(ID, number.to_bytes(4, "big")), a(DATE, _date(sent)),
+             a(SENDER, _bytes(sender) + b"\0")]
+    for kind, names in ((TO, to), (CC, copies)):
+        if names:
+            atoms.append(a(KIND, bytes([0, kind])))
+            atoms += [a(ADDRESS, _bytes(name) + b"\0") for name in names.split(", ")]
+    atoms.append(a(SUBJECT, _bytes(subject or "(No Subject)") + b"\0"))
+    for i in range(0, len(body), CHUNK):
+        atoms += [a(TYPE, TEXT), a(BODY, body[i:i + CHUNK])]
+    return fdo.stream(*atoms, a(END), a(fdo.WAIT_OFF))
+
+
+def sent() -> bytes:
+    return fdo.stream(fdo.atom(DONE), fdo.atom(fdo.WAIT_OFF))
+
+
+def not_sent(reason: str) -> bytes:
+    return fdo.stream(fdo.atom(PROBLEM, b"\1" + _bytes(reason) + b"\0"), fdo.atom(FAILED), fdo.atom(fdo.WAIT_OFF))
+
+
+def _date(when: int) -> bytes:
+    """AOL counts seconds from 1980, in UTC, and shows them in the time zone of the computer."""
+    return max(when - 315532800, 0).to_bytes(4, "big")
+
+
+def _bytes(text: str) -> bytes:
+    return text.encode("latin-1", "replace")

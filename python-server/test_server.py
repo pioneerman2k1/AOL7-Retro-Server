@@ -233,9 +233,9 @@ class LinkTests(unittest.TestCase):
     def test_toolbar_buttons(self):
         help_page = pages.load("help", "Tester")[1].encode()
         self.assertIn(help_page, self.click("2c9310")[-1])
-        chat = self.click("2c931c")[-1]
-        self.assertIn(b'"Chat" is not available on this server.', chat)
-        self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), chat)
+        shop = self.click("2c932a")[-1]
+        self.assertIn(b'"Shopping" is not available on this server.', shop)
+        self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), shop)
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
@@ -392,7 +392,7 @@ class MessagingTests(unittest.TestCase):
         link = Link(members=OneMember())
         caller = Caller(link.tunnel)
         link.feed(wrapped(packet(caller.me, (tunnel.SERVER, tunnel.PORT), 1, 0, SYN)))
-        self.assertIsNone(link.tunnel.peer)
+        self.assertIsNone(link.tunnel.messaging.peer)
 
     def talk(self, address, hub, folder):
         ann, bob = Phone(address, "Ann Example"), Phone(address, "Bob Example")
@@ -438,7 +438,7 @@ class MessagingTests(unittest.TestCase):
             loop = asyncio.new_event_loop()
             threading.Thread(target=loop.run_forever, daemon=True).start()
             front = asyncio.run_coroutine_threadsafe(
-                relay.start(host, port, relay.tls_context(cert), "127.0.0.1", 0), loop).result(5)
+                relay.start([(host, port, relay.tls_context(cert))], "127.0.0.1", 0), loop).result(5)
             self.talk(front.sockets[0].getsockname(), hub, folder / "captures")
             loop.call_soon_threadsafe(front.close)
 
@@ -456,9 +456,15 @@ class EncryptionTest(unittest.TestCase):
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 port = server.server_address[1]
                 hello = client(0x7F, p3.INIT)
+                with socket.socket() as unused:
+                    unused.bind(("127.0.0.1", 0))
+                    closed = unused.getsockname()[1]
 
-                async def through_relay(cert):
-                    proxy = await relay.start("127.0.0.1", port, relay.tls_context(folder / cert), "127.0.0.1", 0)
+                async def through_relay(*certs):
+                    servers = [("127.0.0.1", port, relay.tls_context(folder / cert)) for cert in certs]
+                    if len(servers) > 1:  # the first one is down
+                        servers.insert(0, ("127.0.0.1", closed, servers[0][2]))
+                    proxy = await relay.start(servers, "127.0.0.1", 0)
                     async with proxy:
                         reader, writer = await asyncio.open_connection(*proxy.sockets[0].getsockname())
                         writer.write(hello)
@@ -468,6 +474,8 @@ class EncryptionTest(unittest.TestCase):
 
                 self.assertEqual(frames(asyncio.run(through_relay("real.crt")))[0].type, p3.ACK)
                 self.assertEqual(asyncio.run(through_relay("fake.crt")), b"")
+                # down, then a wrong certificate, then a good one
+                self.assertEqual(frames(asyncio.run(through_relay("fake.crt", "real.crt")))[0].type, p3.ACK)
                 with socket.create_connection(server.server_address, timeout=5) as plain:
                     plain.sendall(hello)
                     try:

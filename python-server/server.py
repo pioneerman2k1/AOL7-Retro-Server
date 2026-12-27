@@ -14,21 +14,26 @@ import socket
 import socketserver
 import ssl
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
 
 import accounts
+import chat
 import fdo
+import mail
 import names
 import oscar
 import p3
 import pages
 import tunnel
+import web
 import windows
 
 FLAP = 0x2A  # AOL 7.0 opens with an OSCAR-style FLAP frame: 2A, channel, seq, length
 HELLO, FLAP_DATA = 1, 2  # channels. After the hello, UK builds switch to P3 and US builds stay with FLAP
+MAIL_DELAY = 4  # seconds; AOL says "Welcome" first, and drops a sound that comes during another
 MAX_TRIES = 3  # wrong passwords per connection
 MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
@@ -41,13 +46,18 @@ class Link:
     """Protocol state for one connection. No I/O, so it can be tested directly."""
 
     def __init__(self, record=lambda entry: None, members: accounts.Accounts = None, hub: oscar.Hub = None,
-                 wake=lambda: None):
+                 wake=lambda: None, rooms: chat.Rooms = None, post: mail.Mail = None, pages_from: web.Web = None):
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
+        self.rooms = rooms or chat.Rooms()
+        self.post = post or mail.Mail()
+        self.web = pages_from or web.Web()
+        self.draft = None        # the message being sent
+        self.visits = 0          # rooms entered so far
+        self.heard = deque()     # requests from the chat room and mailbox, from any thread
         self.wake = wake  # called from any thread when flush() has something to send
-        self.tunnel = tunnel.Tunnel(self._messaging)
-        self.messages = deque()  # (session, bytes for its client, or None to close), from any thread
-        self.session = None      # marks the current messaging session in there
+        self.tunnel = tunnel.Network(self._messaging, self._browser)
+        self.messages = deque()  # (connection, session, bytes for its client, or None to close), from any thread
         self.tries = 0
         self.online = False  # what the client shows; members have a name as well
         self.buf = bytearray()
@@ -82,31 +92,54 @@ class Link:
         return out + self.flush()
 
     def flush(self) -> bytes:
-        """What the messaging session has to send by now. Call only from the thread that calls feed()."""
+        """What other members caused to be sent by now. Call only from the thread that calls feed()."""
         while self.messages:
-            session, data = self.messages.popleft()
-            if session is not self.session:
+            connection, session, data = self.messages.popleft()
+            if connection.session is not session:
                 continue  # left over from an earlier connection
             if data is None:
-                self.tunnel.close()
+                connection.close()
             else:
-                self.tunnel.write(data)
+                connection.write(data)
         self.tunnel.tick()
-        return b"".join(self._data(PACKET + tunnel.field(WHOLE_PACKET, p)) for p in self.tunnel.take())
+        return self._chat() + b"".join(self._data(PACKET + tunnel.field(WHOLE_PACKET, p)) for p in self.tunnel.take())
 
     def end(self):
+        if self.name:
+            self.post.leave(self.name, self.tell)
         self.tunnel.drop()
+        self.rooms.leave(self)
+
+    def tell(self, payload: bytes):
+        """Something happened in this member's chat room or mailbox. Called from any thread."""
+        self.heard.append(payload)
+        self.wake()
+
+    def _chat(self) -> bytes:
+        out = b""
+        while self.heard:
+            out += self._data(self.heard.popleft())
+        return out
 
     def _messaging(self) -> oscar.Session:
         """AOL has opened its messaging connection."""
-        self.session = session = object()
-
-        def queue(data):
-            self.messages.append((session, data))
-            self.wake()
-
+        queue = self._queue(self.tunnel.messaging)
         self.record({"dir": "note", "type": "messaging", "payload": self.name})
         return oscar.Session(self.hub, self.name, queue, lambda: queue(None), self.record)
+
+    def _browser(self, connection: tunnel.Tunnel) -> web.Visit:
+        """AOL's browser asks for a page."""
+        return web.Visit(self.web, self._queue(connection))
+
+    def _queue(self, connection: tunnel.Tunnel):
+        """What sends data over a connection that has just opened, from any thread."""
+        connection.session = session = object()
+
+        def queue(data):
+            self.messages.append((connection, session, data))
+            self.wake()
+
+        return queue
 
     @staticmethod
     def _loggable(payload: bytes) -> str:
@@ -114,10 +147,12 @@ class Link:
             return payload[:2].decode() + " (not saved)"
         if payload[:2] == PACKET:  # these hold messages
             return f"yc ({len(payload)} bytes, not saved)"
+        if payload[:2] in (chat.SAY, chat.LINE, mail.SEND):
+            return f"{payload[:2].decode()} ({len(payload)} bytes, not saved)"
         return payload.hex()
 
     def _record_sent(self, kind: str, payload: bytes, raw: bytes):
-        self.record({"dir": "tx", "type": kind, "payload": self._loggable(payload)} if payload[:2] == PACKET
+        self.record({"dir": "tx", "type": kind, "payload": self._loggable(payload)} if payload[:2] in (PACKET, chat.LINE)
                     else {"dir": "tx", "type": kind, "hex": raw.hex()})
 
     def _flap(self, channel: int, data: bytes) -> bytes:
@@ -164,6 +199,35 @@ class Link:
             return self._button(body)
         if token == b"f1":
             return self._form(body)
+        if token == chat.ENTER:
+            return self._enter((self._fields(body)["text"] or [""])[0])
+        if token == chat.SAY:
+            self.rooms.say(self, (self._fields(body)["text"] or [""])[0])
+            return b""
+        if token == chat.LEAVE:
+            if int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big") == self.visits:
+                self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        if token in mail.LISTS:
+            return self._stream(mail.mailbox(self.post.rows(self.name, mail.LISTS[token])), secret=True)
+        if token == mail.SEND:
+            return self._send_mail(body)
+        if token == mail.CHANGE:
+            fields = self._fields(body)
+            number, what = (int.from_bytes(fields.get(k, b""), "big") for k in (mail.WHICH, mail.WHAT))
+            if not self.post.change(self.name, number, what):
+                self.record({"dir": "note", "type": "not supported", "payload": f"mail change {what}"})
+            self.post.lower_flag(self.name)
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        if token == mail.OPEN:
+            return self._open_mail(body)
+        if token in (mail.STATUS, mail.UNSEND):
+            number = int.from_bytes(self._fields(body).get(mail.ABOUT, b""), "big")
+            if token == mail.STATUS:
+                title, text = "Status of Mail", self.post.status(self.name, number, self._members())
+            else:
+                title, text = "Unsend", self.post.unsend(self.name, number)
+            return self._stream(windows.close("mail")) + self._stream(windows.page("mail", title, text))
         if token == names.ANSWER:
             return self._saved_name(raw)
         if token == b"Tr":  # sent every minute or so; expects nothing
@@ -214,9 +278,14 @@ class Link:
             self.name = self.members.check(name, password)
             self.record({"dir": "note", "type": "sign-on" if self.name else "refused", "payload": name[:16]})
             if self.name:
+                out += self._stream(web.settings())
                 out += self._stream(fdo.stream(fdo.atom(fdo.SCREEN_NAME, self.name.encode("latin-1", "replace")),
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
                 self.saved = []
+                self.post.join(self.name, self.tell)
+                timer = threading.Timer(MAIL_DELAY, self._waiting_mail, [self.name])
+                timer.daemon = True
+                timer.start()
                 return out + self._stream(windows.close("signon")) + self._open("welcome") + self._stream(names.ask(0))
             self.tries += 1
             if self.tries >= MAX_TRIES:
@@ -225,14 +294,26 @@ class Link:
         form = windows.sign_on_form(message, 16, accounts.MAX_PASSWORD)
         return out + self._stream(windows.close("signon")) + self._stream(form)
 
+    def _waiting_mail(self, name: str):
+        if self.name == name and self.post.unread(name):
+            self.tell(b"aT" + mail.notice(True))
+
     def _sign_off(self) -> bytes:
+        if self.name:
+            self.post.leave(self.name, self.tell)
         self.tunnel.drop()
+        self.rooms.leave(self)
+        self.heard.clear()
+        self.draft = None
         self.name = None
         return self._data(b"XS\0")
 
     def _keyword(self, body: bytes) -> bytes:
         fields = self._fields(body)
-        return self._open((fields["text"] or [""])[0], fields.get(windows.RESPONSE_ID, b""))
+        keyword = (fields["text"] or [""])[0]
+        if url := web.address(keyword):
+            return self._stream(web.open_browser(url), secret=True)
+        return self._open(keyword, fields.get(windows.RESPONSE_ID, b""))
 
     def _form(self, body: bytes) -> bytes:
         """AOL asks for a window it does not have itself, by number. Only requests from a
@@ -246,7 +327,50 @@ class Link:
         response_id = fields.get(windows.RESPONSE_ID, b"")
         if not response_id:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        if pages.FORMS.get(form, ("", ""))[1] == "chat":
+            return self._room_list(response_id)
+        if pages.FORMS.get(form, ("", ""))[1] == "internet" and "internet" not in pages.keywords():
+            return self._stream(web.open_browser(web.START))
         return b"".join(self._stream(s) for s in pages.open_form(form, self.name, response_id))
+
+    def _room_list(self, response_id: bytes = b"", message: str = "") -> bytes:
+        return (self._stream(windows.close("chatlist"))
+                + self._stream(chat.list_window(self.rooms.list(), message, response_id)))
+
+    def _enter(self, name: str) -> bytes:
+        name = self.rooms.find(chat.clean(name, chat.MAX_NAME) or chat.LOBBY)
+        self.rooms.leave(self)
+        out = self._chat() + self._stream(windows.close("chatroom"))  # what was said there belongs to the old window
+        if not self.rooms.enter(self, name):
+            return out + self._room_list(message=f"{name} is full.")
+        self.visits = (self.visits + 1) & 0xFFFF
+        self.record({"dir": "note", "type": "chat room", "payload": name})
+        return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits))
+
+    def _send_mail(self, body: bytes) -> bytes:
+        self.draft = self.draft or mail.Draft()
+        try:
+            self.draft.add(body)
+            if not self.draft.finished:
+                return b""
+            self.post.send(self.name, self.draft, self._members())
+        except mail.Refused as reason:
+            self.draft = None
+            return self._stream(mail.not_sent(str(reason)))
+        self.draft = None
+        self.record({"dir": "note", "type": "mail sent", "payload": self.name})
+        return self._stream(mail.sent())
+
+    def _members(self) -> dict:
+        return {k: account["name"] for k, account in self.members.load().items()}
+
+    def _open_mail(self, body: bytes) -> bytes:
+        number = int.from_bytes(self._fields(body).get(mail.WHICH, b""), "big")
+        found = self.post.open(self.name, number)
+        if not found:
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        self.post.lower_flag(self.name)
+        return self._stream(mail.message(number, found), secret=True)
 
     def _saved_name(self, raw: bytes) -> bytes:
         """The next entry of AOL's list of screen names. Once all are known, add this member."""
@@ -272,10 +396,23 @@ class Link:
 
     def _open(self, keyword: str, response_id: bytes = b"") -> bytes:
         self.record({"dir": "note", "type": "keyword", "payload": keyword})
+        if chat.key(keyword) == "chat":
+            return self._room_list(response_id)
+        if chat.key(keyword) in ("internet", "web") and chat.key(keyword) not in pages.keywords():
+            return self._stream(web.open_browser(web.START))
         return b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id))
 
-    def _stream(self, atoms: bytes) -> bytes:
-        """Run an atom stream on the client: token aT, or numbered at pieces when it is long."""
+    def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
+        """Run an atom stream on the client: token aT, or numbered at pieces when it is long.
+        A secret one is left out of the captures."""
+        if secret:
+            record, self.record = self.record, lambda entry: None
+            try:
+                out = self._stream(atoms)
+            finally:
+                self.record = record
+            self.record({"dir": "note", "type": "mail", "payload": f"{len(atoms)} bytes, not saved"})
+            return out
         if len(atoms) <= MAX_STREAM:
             return self._data(b"aT" + atoms)
         self.stream_id += 1
@@ -322,7 +459,8 @@ class Handler(socketserver.BaseRequestHandler):
                 except OSError:
                     pass  # it has not heard the earlier rings yet, or is closing
 
-            link = Link(record, self.server.members, self.server.hub, wake)
+            link = Link(record, self.server.members, self.server.hub, wake, self.server.rooms, self.server.post,
+                        self.server.web)
             try:
                 self.serve(link)
             except OSError as error:
@@ -362,12 +500,15 @@ class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = os.name != "nt"  # restart at once; on Windows this would let two servers share a port
 
     def __init__(self, address, captures: Path, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
-                 hub: oscar.Hub = None):
+                 hub: oscar.Hub = None, post: mail.Mail = None, pages_from: web.Web = None):
         captures.mkdir(parents=True, exist_ok=True)
         self.captures = captures
         self.tls = tls
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
+        self.rooms = chat.Rooms()
+        self.post = post or mail.Mail()
+        self.web = pages_from or web.Web()
         super().__init__(address, Handler)
 
     def handle_error(self, request, client_address):
@@ -389,6 +530,9 @@ def main():
     parser.add_argument("--accounts", type=Path, default=accounts.FILE, help="accounts file (see accounts.py)")
     parser.add_argument("--buddies", type=Path, default=Path(__file__).with_name("buddies"),
                         help="folder for members' buddy lists")
+    parser.add_argument("--mail", type=Path, default=mail.FILE, help="file for members' mail")
+    parser.add_argument("--web", type=web.mode, default=web.OFF, metavar="MODE",
+                        help="web pages for members: off (default), live, or a year from 1996 on for saved pages")
     parser.add_argument("--cert", type=Path, help="certificate file: accept only encrypted connections")
     parser.add_argument("--key", type=Path, help="private key that goes with --cert")
     args = parser.parse_args()
@@ -398,7 +542,8 @@ def main():
     members = accounts.Accounts(args.accounts)
     if not members.load():
         print("no accounts yet, so nobody can sign on: python accounts.py add NAME", flush=True)
-    with Server((args.host, args.port), args.captures, tls, members, oscar.Hub(args.buddies)) as server:
+    with Server((args.host, args.port), args.captures, tls, members, oscar.Hub(args.buddies),
+                mail.Mail(args.mail), web.Web(args.web)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
         try:
             server.serve_forever()

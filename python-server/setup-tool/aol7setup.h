@@ -5,6 +5,12 @@
 #define ID_STATUS 104
 #define ID_UNDO 105
 #define ID_SOUNDS 106
+#define ID_LIST 107
+#define ID_ADD 108
+#define ID_UP 109
+#define ID_DOWN 110
+#define ID_REMOVE 111
+#define ID_STARTING 2 /* the window of the copy that starts AOL */
 #define ID_SOUND 201 /* the .wav file inside the program */
 #define ID_SETUP 1 /* IDOK: Enter presses it */
 

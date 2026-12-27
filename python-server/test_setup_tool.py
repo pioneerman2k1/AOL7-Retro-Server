@@ -25,10 +25,10 @@ class SetupToolTests(unittest.TestCase):
         cls.folder = Path(tempfile.mkdtemp())
         library = cls.folder / "tool.dll"
         subprocess.run([CLANG, "-shared", "-DTEST", "-Wno-deprecated-declarations", "-o", library, TOOL / "aol7setup.c",
-                        "-luser32", "-lshell32", "-ladvapi32", "-lwsock32"], check=True, capture_output=True)
+                        "-luser32", "-lshell32", "-ladvapi32", "-lwsock32", "-lole32"], check=True, capture_output=True)
         cls.tool = ctypes.CDLL(str(library))
         cls.tool.crc32.restype = ctypes.c_uint32
-        cls.tool.patch_client.restype = cls.tool.change_hosts.restype = cls.tool.set_sounds.restype = ctypes.c_char_p
+        cls.tool.patch_client.restype = cls.tool.change_hosts.restype = cls.tool.set_sounds.restype = cls.tool.set_servers.restype = ctypes.c_char_p
 
     @classmethod
     def tearDownClass(cls):
@@ -92,6 +92,52 @@ class SetupToolTests(unittest.TestCase):
         for text in ("", "192.0.2", "192.0.2.256", "192.0.2.1.5", "1.2.3.", "a.b.c.d", "example.com", "192.0.2.1:5190",
                      "1..2.3", "-1.2.3.4", "0.0.0.0", "255.255.255.255", "1.2.3.4 5", "99999999999.1.1.1"):
             self.assertIsNone(read(text), text)
+
+    def servers(self, text):
+        found = ((ctypes.c_char * 16) * 8)()
+        count = self.tool.read_servers(text, found)
+        return [found[i].value.decode() for i in range(count)] if count >= 0 else None
+
+    def test_server_lists(self):
+        self.assertEqual(self.servers(b""), [])
+        self.assertEqual(self.servers(b"192.0.2.10"), ["192.0.2.10"])
+        self.assertEqual(self.servers(b"# mine\r\n 192.0.2.11 \r\n\r\n192.0.2.10\n192.0.2.011\n"), ["192.0.2.11", "192.0.2.10"])
+        for bad in (b"192.0.2.10\nexample.com", b"x" * 500, b"192.0.2.10 192.0.2.11", b"192.0.2.10" + b" " * 90 + b"9",
+                    b"".join(b"192.0.2.%d\n" % i for i in range(9))):
+            expected = ["192.0.2.10"] if b" " * 90 in bad else None  # beyond a line's length nothing is read
+            self.assertEqual(self.servers(bad), expected, bad[:30])
+        self.assertEqual(len(self.servers(b"".join(b"192.0.2.%d\n" % i for i in range(8)))), 8)
+
+    def keep(self, *addresses):
+        found = ((ctypes.c_char * 16) * 8)(*((ctypes.c_char * 16)(*a) for a in addresses))
+        return self.tool.set_servers(os.fsencode(self.aol), os.fsencode(self.desktop), os.fsencode(self.program), found, len(addresses))
+
+    def test_starter_comes_and_goes_with_the_list(self):
+        self.desktop, self.program = self.aol / "desktop", self.aol / "setup.exe"
+        self.desktop.mkdir()
+        self.program.write_bytes(b"program")
+        link, starter, kept = self.desktop / "Start AOL.lnk", self.aol / "aol7start.exe", self.aol / "aol7servers.txt"
+        before = self.contents()
+        self.assertIsNone(self.keep(b"192.0.2.10"))
+        self.assertEqual(kept.read_bytes(), b"192.0.2.10\r\n")
+        self.assertFalse(link.exists() or starter.exists())
+        for order in ((b"192.0.2.11", b"192.0.2.10"), (b"192.0.2.10", b"192.0.2.11")):
+            self.assertIsNone(self.keep(*order))
+            self.assertEqual(kept.read_bytes(), b"\r\n".join(order) + b"\r\n")
+            self.assertEqual(starter.read_bytes(), b"program")
+            self.assertIn("aol7start.exe".encode("utf-16le"), link.read_bytes())
+        self.assertIsNone(self.keep())
+        self.assertEqual(self.contents(), before)
+        link.write_bytes(b"the player's own")
+        self.assertIsNone(self.keep())
+        self.assertTrue(link.exists())
+
+    def test_hosts_file_that_is_right_is_not_written(self):
+        after = self.change(b"127.0.0.1 localhost\r\n", b"192.0.2.10")
+        with open(self.hosts, "rb"):  # cannot be replaced now
+            os.utime(self.hosts, (1, 1))
+            self.assertEqual(self.change(None, b"192.0.2.10"), after)
+        self.assertEqual(self.hosts.stat().st_mtime, 1)
 
     def change(self, before, address):
         if before is not None:

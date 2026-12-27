@@ -2,8 +2,8 @@
  *
  * It does what SETUP.md describes by hand: turns off the security handshake (one byte
  * in tool\sec.cct, see patch_client.py) and points AmericaOnline.aol.com at the server
- * in the hosts file. It can also add the sounds of dialing in (dialup.c). Undo reverses
- * everything.
+ * in the hosts file. With several servers it picks one each time AOL is started
+ * (servers.c). It can also add the sounds of dialing in (dialup.c). Undo reverses everything.
  *
  * Runs on Windows 98 and later: only old Windows calls, and no C library. See build.bat.
  */
@@ -14,7 +14,9 @@
 
 #define AOL_NAME "AmericaOnline.aol.com"
 #define AOL_PORT 5190
-#define WAIT_SECONDS 5
+#define WAIT_SECONDS 5      /* for a server to answer */
+#define MAX_SERVERS 8
+#define STARTER_NAME "aol7start.exe"
 #define MAX_FILE (16 * 1024 * 1024)
 
 #ifdef TEST
@@ -218,6 +220,10 @@ API const char *change_hosts(const char *path, const char *address) {
         if (to > text && to[-1] != '\n') *to++ = '\r', *to++ = '\n';
         to += wsprintf(to, "%s\t%s\r\n", address, AOL_NAME);
     }
+    if (old && size == (DWORD)(to - text)) { /* nothing to write if it is right already */
+        for (done = 0; done < size && old[done] == (BYTE)text[done]; done++) {}
+        if (done == size) goto end;
+    }
     /* Keep the first original, then write the new file under another name before replacing it. */
     if (old) {
         lstrcpy(copy, path);
@@ -238,12 +244,14 @@ API const char *change_hosts(const char *path, const char *address) {
         if (old) SetFileAttributes(path, attributes);
         DeleteFile(copy);
     }
+end:
     GlobalFree(text);
     if (old) GlobalFree(old);
     return problem;
 }
 
 #include "dialup.c"
+#include "servers.c"
 
 /* ---- the window ---- */
 #ifndef TEST
@@ -264,7 +272,7 @@ static BOOL answers(const char *address) {
     SOCKET s;
     struct sockaddr_in to;
     struct timeval wait;
-    fd_set ready;
+    fd_set ready, failed;
     u_long nonblocking = 1;
     BOOL ok;
     if (WSAStartup(0x101, &started)) return FALSE;
@@ -277,8 +285,10 @@ static BOOL answers(const char *address) {
     connect(s, (struct sockaddr *)&to, sizeof to);
     FD_ZERO(&ready);
     FD_SET(s, &ready);
+    FD_ZERO(&failed);
+    FD_SET(s, &failed); /* refused: no need to wait any longer */
     wait.tv_sec = WAIT_SECONDS, wait.tv_usec = 0;
-    ok = select(0, NULL, &ready, NULL, &wait) == 1;
+    ok = select(0, NULL, &ready, &failed, &wait) > 0 && FD_ISSET(s, &ready);
     closesocket(s);
     WSACleanup();
     return ok;
@@ -316,20 +326,102 @@ static void find_aol(HWND list) {
     SendMessage(list, CB_SETCURSEL, 0, 0);
 }
 
-/* A server owner can put the address in server.txt next to this program. */
-static void read_server_txt(HWND window) {
-    char path[MAX_PATH + 16], text[64], address[16], *name = path, *p;
-    DWORD got = 0;
-    HANDLE file;
+static void say(HWND window, const char *text) {
+    SetDlgItemText(window, ID_STATUS, text);
+    UpdateWindow(window);
+}
+
+/* The first server that answers, or -1. Tells the window which one it is trying. */
+static int find_server(HWND window, int status, char list[][16], int count) {
+    char text[80];
+    int i;
+    for (i = 0; i < count; i++) {
+        wsprintf(text, "Checking server %d of %d: %s", i + 1, count, list[i]);
+        SetDlgItemText(window, status, text);
+        UpdateWindow(window);
+        UpdateWindow(GetDlgItem(window, status));
+        if (answers(list[i])) return i;
+    }
+    return -1;
+}
+
+/* This program's path. Returns the position of its name in it. */
+static char *own_path(char *path) {
+    char *name = path, *p;
     GetModuleFileName(NULL, path, MAX_PATH);
     for (p = path; *p; p = CharNext(p)) if (*p == '\\') name = p + 1;
-    lstrcpy(name, "server.txt");
-    file = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return;
-    if (!ReadFile(file, text, sizeof text - 1, &got, NULL)) got = 0;
-    CloseHandle(file);
-    text[got] = 0;
-    if (read_address(text, address)) SetDlgItemText(window, ID_SERVER, address);
+    return name;
+}
+
+/* ---- the list of servers in the window ---- */
+
+static int listed(HWND window, char list[][16]) {
+    int i, count = (int)SendDlgItemMessage(window, ID_LIST, LB_GETCOUNT, 0, 0);
+    for (i = 0; i < count; i++) SendDlgItemMessage(window, ID_LIST, LB_GETTEXT, i, (LPARAM)list[i]);
+    return count;
+}
+
+static void show_servers(HWND window, char list[][16], int count, int selected) {
+    int i;
+    SendDlgItemMessage(window, ID_LIST, LB_RESETCONTENT, 0, 0);
+    for (i = 0; i < count; i++) SendDlgItemMessage(window, ID_LIST, LB_ADDSTRING, 0, (LPARAM)list[i]);
+    SendDlgItemMessage(window, ID_LIST, LB_SETCURSEL, selected, 0);
+}
+
+/* The player's own list if AOL has one, else server.txt, which a server's owner can put
+   next to this program. */
+static void show_saved_servers(HWND window, const char *folder) {
+    char path[MAX_PATH + 32], list[MAX_SERVERS][16];
+    int count = 0;
+    if (*folder && lstrlen(folder) < MAX_PATH) {
+        join(path, folder, SERVERS_FILE);
+        count = load_servers(path, list);
+    }
+    if (!count) {
+        lstrcpy(own_path(path), "server.txt");
+        count = load_servers(path, list);
+    }
+    if (count) show_servers(window, list, count, 0);
+}
+
+/* Moves the typed address to the list. FALSE if it is no address or the list is full. */
+static BOOL add_typed(HWND window) {
+    char text[64], address[16], list[MAX_SERVERS][16];
+    int i, count = listed(window, list);
+    GetDlgItemText(window, ID_SERVER, text, sizeof text);
+    for (i = 0; blank(text[i]); i++) {}
+    if (!text[i]) return TRUE;
+    if (!read_address(text, address)) {
+        say(window, "Type the server's address as four numbers with dots, such as 192.0.2.10. Ask the server's owner for it.");
+        SetFocus(GetDlgItem(window, ID_SERVER));
+        return FALSE;
+    }
+    for (i = 0; i < count && lstrcmp(list[i], address); i++) {}
+    if (i == MAX_SERVERS) {
+        say(window, "The list is full. Remove a server first.");
+        return FALSE;
+    }
+    if (i == count) lstrcpy(list[count++], address);
+    show_servers(window, list, count, i);
+    SetDlgItemText(window, ID_SERVER, "");
+    return TRUE;
+}
+
+/* Moves the selected server up (-1) or down (1), or removes it (0). */
+static void change_list(HWND window, int move) {
+    char list[MAX_SERVERS][16], kept[16];
+    int count = listed(window, list), at = (int)SendDlgItemMessage(window, ID_LIST, LB_GETCURSEL, 0, 0), i;
+    if (at < 0 || at >= count) return;
+    if (!move) {
+        for (i = at; i < count - 1; i++) lstrcpy(list[i], list[i + 1]);
+        count--;
+        if (at == count) at--;
+    } else if (at + move >= 0 && at + move < count) {
+        lstrcpy(kept, list[at]);
+        lstrcpy(list[at], list[at + move]);
+        lstrcpy(list[at += move], kept);
+    }
+    show_servers(window, list, count, at);
 }
 
 static void browse(HWND window) {
@@ -345,11 +437,6 @@ static void browse(HWND window) {
     if (choice && SHGetPathFromIDList(choice, path)) SetDlgItemText(window, ID_FOLDER, path);
 }
 
-static void say(HWND window, const char *text) {
-    SetDlgItemText(window, ID_STATUS, text);
-    UpdateWindow(window);
-}
-
 /* Shows whether the AOL in the chosen folder has the sounds. */
 static void show_sounds(HWND window, const char *folder) {
     CheckDlgButton(window, ID_SOUNDS, has_sounds(folder) ? BST_CHECKED : BST_UNCHECKED);
@@ -363,15 +450,19 @@ static const char *run_sounds(HWND window, const char *folder, BOOL undo) {
 }
 
 static void run(HWND window, BOOL undo) {
-    char folder[MAX_PATH], text[64], address[16], hosts[MAX_PATH], message[900];
-    const char *problem, *silent;
+    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1200];
+    const char *problem, *silent, *unlisted;
+    LPITEMIDLIST place;
     BOOL known = FALSE;
+    int count = 0, found = -1;
     GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
-    GetDlgItemText(window, ID_SERVER, text, sizeof text);
-    if (!undo && !read_address(text, address)) {
-        say(window, "Type the server's address as four numbers with dots, such as 192.0.2.10. Ask the server's owner for it.");
-        SetFocus(GetDlgItem(window, ID_SERVER));
-        return;
+    if (!undo) {
+        if (!add_typed(window)) return;
+        if (!(count = listed(window, list))) {
+            say(window, "Type the address of a server first. Ask the server's owner for it.");
+            SetFocus(GetDlgItem(window, ID_SERVER));
+            return;
+        }
     }
     if ((problem = patch_client(folder, undo, &known))) {
         wsprintf(message, "%s\r\n\r\nNothing was changed.", problem);
@@ -379,11 +470,15 @@ static void run(HWND window, BOOL undo) {
         return;
     }
     hosts_path(hosts);
-    if ((problem = change_hosts(hosts, undo ? NULL : address))) {
+    if (!undo) found = find_server(window, ID_STATUS, list, count);
+    if ((problem = change_hosts(hosts, undo ? NULL : list[found < 0 ? 0 : found]))) {
         wsprintf(message, "%s\r\n\r\nOnly half done: AOL itself was %s.", problem, undo ? "restored" : "prepared");
         say(window, message);
         return;
     }
+    own_path(program);
+    if (!SHGetSpecialFolderLocation(window, CSIDL_DESKTOPDIRECTORY, &place)) SHGetPathFromIDList(place, desktop);
+    unlisted = set_servers(folder, desktop, program, list, count);
     silent = run_sounds(window, folder, undo);
     show_sounds(window, folder);
     if (undo) {
@@ -391,12 +486,49 @@ static void run(HWND window, BOOL undo) {
         say(window, message);
         return;
     }
-    say(window, "AOL is ready. Checking whether the server answers...");
-    wsprintf(message, "AOL is ready, %s\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.%s%s%s",
-             answers(address) ? "and the server answers." : "but the server does not answer right now. Check the address, and that the server is running.",
-             silent ? "\r\n\r\nThe dial-up sounds were not changed. " : "", silent ? silent : "",
-             known ? "" : "\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works.");
+    if (found < 0) lstrcpy(message, count > 1 ? "AOL is ready, but none of the servers answers right now." :
+                           "AOL is ready, but the server does not answer right now. Check the address, and that the server is running.");
+    else if (count > 1) wsprintf(message, "AOL is ready. Server %d (%s) is the first that answers.", found + 1, list[found]);
+    else lstrcpy(message, "AOL is ready, and the server answers.");
+    if (unlisted) lstrcat(message, "\r\n\r\nOnly one server will be used. "), lstrcat(message, unlisted);
+    else if (count > 1) lstrcat(message, "\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
+                                "You need an account on each of them.");
+    lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.");
+    if (silent) lstrcat(message, "\r\n\r\nThe dial-up sounds were not changed. "), lstrcat(message, silent);
+    if (!known) lstrcat(message, "\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works.");
     say(window, message);
+}
+
+/* What the copy in AOL's folder does: find a server, then start AOL. */
+static void start_aol(void) {
+    char folder[MAX_PATH], path[MAX_PATH + 32], hosts[MAX_PATH], list[MAX_SERVERS][16], message[400];
+    const char *problem = NULL;
+    HWND window;
+    int count, found;
+    own_path(folder)[-1] = 0;
+    join(path, folder, SERVERS_FILE);
+    count = load_servers(path, list);
+    window = CreateDialogParam(GetModuleHandle(NULL), MAKEINTRESOURCE(ID_STARTING), NULL, NULL, 0);
+    ShowWindow(window, SW_SHOW);
+    found = find_server(window, ID_STATUS, list, count);
+    DestroyWindow(window);
+    if (found < 0) {
+        if (MessageBox(NULL, count ? "None of your servers answers right now. Start AOL anyway?"
+                       : "Your list of servers cannot be read. Run aol7setup again.\n\nStart AOL anyway?",
+                       "Start AOL", MB_YESNO | MB_ICONEXCLAMATION) != IDYES) return;
+    } else {
+        hosts_path(hosts);
+        problem = change_hosts(hosts, list[found]);
+        if (problem) MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
+        else if (found) {
+            wsprintf(message, "%s does not answer, so AOL will use %s, number %d in your list.\n\n"
+                     "Sign on with your account there.", list[0], list[found], found + 1);
+            MessageBox(NULL, message, "Start AOL", MB_ICONINFORMATION);
+        }
+    }
+    join(path, folder, "\\aol.exe");
+    if ((INT_PTR)ShellExecute(NULL, "open", path, NULL, folder, SW_SHOWNORMAL) <= 32)
+        MessageBox(NULL, "AOL could not be started.", "Start AOL", MB_ICONEXCLAMATION);
 }
 
 static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPARAM unused) {
@@ -406,9 +538,9 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
         find_aol(GetDlgItem(window, ID_FOLDER));
         GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
         show_sounds(window, folder);
-        read_server_txt(window);
+        show_saved_servers(window, folder);
         say(window, SendDlgItemMessage(window, ID_FOLDER, CB_GETCOUNT, 0, 0) > 0
-            ? GetWindowTextLength(GetDlgItem(window, ID_SERVER)) ? "Close AOL, then click Set up."
+            ? SendDlgItemMessage(window, ID_LIST, LB_GETCOUNT, 0, 0) > 0 ? "Close AOL, then click Set up."
                 : "Close AOL, type the server's address, and click Set up."
             : "AOL 7.0 was not found. Install it first, or click Browse to choose its folder.");
         return TRUE;
@@ -426,6 +558,18 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
         GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
         show_sounds(window, folder);
         return TRUE;
+    case ID_ADD:
+        add_typed(window);
+        return TRUE;
+    case ID_UP:
+        change_list(window, -1);
+        return TRUE;
+    case ID_DOWN:
+        change_list(window, 1);
+        return TRUE;
+    case ID_REMOVE:
+        change_list(window, 0);
+        return TRUE;
     case ID_SETUP:
     case ID_UNDO:
         before = SetCursor(LoadCursor(NULL, IDC_WAIT));
@@ -440,6 +584,11 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
 }
 
 void __cdecl start(void) {
+    char path[MAX_PATH];
+    if (!lstrcmpi(own_path(path), STARTER_NAME)) {
+        start_aol();
+        ExitProcess(0);
+    }
     ExitProcess((UINT)DialogBoxParam(GetModuleHandle(NULL), MAKEINTRESOURCE(ID_WINDOW), NULL, window_event, 0));
 }
 #endif

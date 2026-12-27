@@ -6,3 +6,4 @@ accounts.json*
 buddies/
 setup-tool/*.exe
 setup-tool/*.res
+mail.db*

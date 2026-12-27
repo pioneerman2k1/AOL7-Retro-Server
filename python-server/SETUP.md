@@ -44,7 +44,8 @@ AOL's. A small program does both, on the old computer itself.
 **Get the program.** Run `setup-tool\build.bat` on a Windows PC with
 [LLVM](https://llvm.org), Python and Visual Studio's C++ tools. It makes `aol7setup.exe`, a single
 small file that also runs on Windows 98. To save people typing, put a text file named
-`server.txt` with only your server's address in it next to the program.
+`server.txt` with only your server's address in it next to the program (or several, one per
+line, first choice first).
 
 **Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
 
@@ -54,9 +55,16 @@ small file that also runs on Windows 98. To save people typing, put a text file 
 3. Click **Set up**.
 4. It says whether your server answers.
 
+**More than one server.** Add each address and put them in order with **Up** and **Down**.
+**Start AOL** on the desktop then uses the first one that answers, and says so if that is not
+your first choice. Always start AOL with it; if a server stops while you are signed on, close
+AOL and start it again. Each server has its own accounts, buddy lists and chat rooms, so you
+need an account on every one. Only add servers you trust: they see your password there and
+your messages. Use a different password on each.
+
 To add or remove the sounds later, run it again with the box ticked or empty.
 
-**Undo** puts AOL's files back exactly and removes the address and the sounds. The `hosts` file as it was
+**Undo** puts AOL's files back exactly and removes the addresses, the shortcut and the sounds. The `hosts` file as it was
 the first time is kept as `hosts.old`.
 
 AOL 7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. If the
@@ -91,7 +99,33 @@ The Welcome window opens. Press Ctrl+K and type `help` for the list of pages.
 **Messages and buddies.** The Buddy List opens a few seconds after sign-on. Click
 **Setup** there to add people, or press Ctrl+I to write an instant message. Both people
 need an account on your server and must be signed on. Lists are kept in the `buddies`
-folder; the text of messages is never saved.
+folder; the text of instant messages is never saved.
+
+**Chat rooms.** Click **Chat**, or use keyword `chat`. Type the name of a room: Lobby is always
+there, and a new name opens a new room that anyone on the server can see and enter. A room
+ends when the last person leaves. What is said is not saved.
+
+**Mail.** **Write** and **Read** use AOL's own mail windows. Mail goes to screen names on this
+server only, never to or from the internet, and cannot carry files yet. The mailbox flag goes up
+when there is something new. Mail you have read moves to Old Mail when you sign off. **Unsend**
+takes a message back while nobody has read it. A mailbox holds 500 messages.
+
+Mail is kept in `mail.db`, next to the server, **readable by whoever runs the server**. Tell your
+members so. Copy that file while the server is stopped to back it up.
+
+**The web.** Off until you choose where pages come from, by adding one of these when you start the server:
+
+- `--web 2001`: pages as the Internet Archive saved them around that year. They suit the old browser best;
+  some pages or pictures are missing, and forms do not work.
+- `--web live`: today's web. The server handles modern encryption and leaves out what the old browser cannot
+  use, but many sites will still look wrong or not work.
+
+Click **Internet** (US) or **Web** (UK), or type an address at the top of the AOL window. Addresses start with `http://`,
+also for secure sites, not `https://`; the server itself uses https where the site has it.
+
+Pages are fetched by the server, so **web sites see your server's address, for everything your members open**.
+Turn the web on only for people you trust with that. Members cannot reach your own network through it.
+Whoever runs the server could read what passes through, so members should not type passwords for real accounts.
 
 ## 6. Encrypt it (needed beyond a network you trust)
 
@@ -112,7 +146,15 @@ to the old one, they run:
 
     python relay.py <server address> --cert server.crt --listen <relay address>
 
-Instant messages take the same encrypted way. The server can read them, so tell people
+The relay also takes several servers, first choice first, and picks one at each sign-on.
+Give their certificates in the same order:
+
+    python relay.py <server address> <second server> --cert server.crt second.crt --listen <relay address>
+
+With the relay, make the list there and enter only `<relay address>` on the old computer: the
+relay itself always answers.
+
+Instant messages, chat and mail take the same encrypted way. The server can read them, so tell people
 whose server it is.
 
 On the old computer, run the setup program again with `<relay address>` instead of
