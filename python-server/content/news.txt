@@ -1,4 +1,7 @@
-Server News
-The server is up.
+AOL News
+Today's top stories:
 
-To change this page, edit content/news.txt on the server. The next person to open it sees the new version.
+{headlines}
+
+Click a story to read it.
+{buttons: aolreturns, privatemail, keywordsback, ownserver}

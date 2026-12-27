@@ -97,28 +97,50 @@ item in the Help menu shows the revision.
 
 The Welcome window opens. Press Ctrl+K and type `help` for the list of pages.
 
+**Keywords.** `keywords` lists the web sites and channels: `nick`, `espn`, `shopping`, `radio`, `quotes`, `kids`, `games` and
+several hundred more. Sites need the web turned on (below). They are in `keywords.txt`; add your own there, no restart needed.
+Not every address in it was checked against saved pages, so a few may lead nowhere.
+
+**Parental controls.** `python accounts.py limit NAME kids` limits a child's account to the sites under Kids and
+Learning, without chat rooms or mail from the internet. `limit NAME none` removes it.
+
 **Messages and buddies.** The Buddy List opens a few seconds after sign-on. Click
 **Setup** there to add people, or press Ctrl+I to write an instant message. Both people
 need an account on your server and must be signed on. Lists are kept in the `buddies`
-folder; the text of instant messages is never saved.
+folder; the text of instant messages is never saved. **Setup**, then **Preferences**
+(**Settings** in the UK build), then **Instant Messages** has icons that others see when you write to them.
+
+**Buddy Chat** in the Buddy List invites people to a private room, which only they can enter and
+which is not in the list of rooms.
+
+**Notify AOL** in an instant message window (US build) reports the writer to you, in `buddies/reports.txt`. The message
+itself is not in it. `accounts.py` can remove an account.
+
+**Address book.** AOL keeps it on each member's own computer. The server never sees it.
 
 **Chat rooms.** Click **Chat**, or use keyword `chat`. Type the name of a room: Lobby is always
 there, and a new name opens a new room that anyone on the server can see and enter. A room
 ends when the last person leaves. What is said is not saved.
 
 **Mail.** **Write** and **Read** use AOL's own mail windows. Mail goes to screen names on this
-server only, never to or from the internet, and cannot carry files yet. The mailbox flag goes up
+server, and can carry one file of up to 10 MB and ask for a return receipt. The mailbox flag goes up
 when there is something new. Mail you have read moves to Old Mail when you sign off. **Unsend**
 takes a message back while nobody has read it. A mailbox holds 500 messages.
 
 Mail is kept in `mail.db`, next to the server, **readable by whoever runs the server** unless it was
 encrypted (step 6). Tell your members so. Copy that file while the server is stopped to back it up.
 
+**Mail to and from the internet.** Off unless you set it up: make a file `internet.json` as shown at the top of `internet.py`. It uses
+a mailbox you have elsewhere, best one made only for this, with an app password. Only members you list can use it, with a daily limit,
+because **what they send goes out in your name**. This mail is never encrypted from end to end, and the password is
+stored readable in that file, so keep the file private. So far it was only tested with stand-ins for a provider, not a real one.
+
 **The web.** Off until you choose where pages come from, by adding one of these when you start the server:
 
 - `--web 2001`: pages as the Internet Archive saved them around that year. They suit the old browser best;
   some pages or pictures are missing, and forms do not work.
-- `--web live`: today's web. The server handles modern encryption and leaves out what the old browser cannot
+- `--web live`: today's web. For the addresses in `keywords.txt` a year is safer: some have changed owners since.
+  The server handles modern encryption and leaves out what the old browser cannot
   use, but many sites will still look wrong or not work.
 
 Click **Internet** (US) or **Web** (UK), or type an address at the top of the AOL window. Addresses start with `http://`,
@@ -155,8 +177,8 @@ Only port 5191 is encrypted. Do not open port 5190 to the internet.
 ### Mail and instant messages the server cannot read
 
 People set up this way also get encrypted mail and instant messages, with nothing to click. The words are
-locked on the sender's computer and opened on the receiver's. Whoever runs the server sees who writes to
-whom, when, and how much, but not the words.
+locked on the sender's computer and opened on the receiver's, and so are files attached to mail. Whoever runs the server
+sees who writes to whom, when, and how much, but not the words, the files or their names.
 
 - **Everyone needs it.** A message to someone who never signed on this way is refused, not sent readable. One
   from someone who does not have it starts with "Not encrypted".
@@ -168,6 +190,8 @@ whom, when, and how much, but not the words.
 
 What it does not do:
 
+- Mail to an internet address (with an @) leaves readable. One mail cannot go to both members and the internet.
+- Somebody who receives a file could, together with the server's owner, swap it for others who got the same mail.
 - Chat rooms, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
 - Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
 - Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
@@ -202,7 +226,7 @@ without a restart. `welcome.txt` opens at sign-on.
 | The setup program says "Close AOL" but it is closed | On newer Windows, right-click the program and choose Run as administrator |
 | "do not match an account" | Check `python accounts.py list`. After 10 wrong tries a name is refused for 15 minutes |
 | Signed on, but no Buddy List and Send does nothing | Wait 10 seconds. If it stays that way, restart the old computer and sign on again |
-| AOL freezes after the server was stopped | End AOL with Ctrl+Alt+Del and open it again |
+| AOL freezes after the server was stopped | With encryption (step 6) AOL signs off by itself, after up to two minutes. Without it, end AOL with Ctrl+Alt+Del and open it again |
 
 The server writes down nothing about who connects or what they do. To find a problem, start it with `--log`, repeat the
 problem, stop it, and start it again without. The folder `captures` then holds a log of each connection, and a line for each
@@ -210,4 +234,4 @@ event is printed (on Linux the system may keep those: `journalctl`). There are n
 or chat in it, but it shows who was on and when, who wrote to whom, keywords and
 anything else typed. Look through it before sharing it, and delete it afterwards.
 
-What the server always keeps: accounts, buddy lists, and mail with its sender, receivers and time, which Status and Unsend need.
+What the server always keeps: accounts, buddy lists, reports from Notify AOL, and mail with its sender, receivers and time, which Status and Unsend need.

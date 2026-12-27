@@ -45,6 +45,13 @@ static void hang_up(struct visit *v) {
     v->near_side = 0;
 }
 
+/* The server or the network is gone. AOL would sit there forever. */
+static void lost(struct visit *v) {
+    if (v->mail && mail_lost(v->mail))
+        lstrcpy(problem, "The connection to the server was lost, so AOL was signed off. Try again in a few minutes.");
+    hang_up(v);
+}
+
 static BOOL from_aol(struct visit *v, const BYTE *data, size_t size) {
     return v->mail ? mail_from_aol(v->mail, data, size) : secure_write(&v->far_side, data, size);
 }
@@ -128,13 +135,14 @@ void relay_run(SOCKET listener, const char *folder, const char *address, const B
         for (v = visits; v < visits + VISITS; v++) {
             if (v->near_side && FD_ISSET(v->near_side, &ready)) {
                 size = recv(v->near_side, (char *)data, sizeof data, 0);
-                if (size <= 0 || !from_aol(v, data, size)) { hang_up(v); continue; }
+                if (size <= 0) { hang_up(v); continue; }
+                if (!from_aol(v, data, size)) { lost(v); continue; }
                 secure_stir(NULL, 0);
             }
             if (v->near_side && FD_ISSET(v->far_side.socket, &ready)) {
                 size = recv(v->far_side.socket, (char *)data, sizeof data, 0);
-                if (size <= 0 || !from_server(v, data, size)) hang_up(v);
-            }
+                if (size <= 0 || !from_server(v, data, size)) lost(v);
+            } else if (v->near_side && v->mail && mail_silent(v->mail)) lost(v);
         }
         if (FD_ISSET(listener, &ready)) answer(accept(listener, NULL, NULL), folder, address, cert, cert_size);
         if (*problem) {

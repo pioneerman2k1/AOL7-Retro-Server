@@ -8,9 +8,14 @@ PROTOCOL = "aol7-private"  # offered during the TLS handshake
 AOL = b"\0"  # AOL's own traffic
 KEY, ASK, MESSAGE, REFUSE = b"P", b"Q", b"M", b"X"  # from the relay
 INSTANT, NOT_INSTANT = b"I", b"Y"  # both ways; from the relay
+OUTSIDE = b"O"  # from the relay, in place of MESSAGE: subject, name of the file and text of a mail to the internet, readable
 NAME, KEYS, HEAD, TEXT = b"N", b"K", b"S", b"B"     # to the relay
+FILE_NAME, FILE, FILE_TAG = b"A", b"F", b"G"  # an attached file: FILE_NAME both ways, FILE from the relay is bytes, to it the tag
+ALIVE = b"H"  # to the relay, every BEAT seconds: once it misses a few, it signs AOL off
+BEAT = 30
 
 PUBLIC_SIZE, HEAD_SIZE, BOX_SIZE, NAME_SIZE, TAG_SIZE = 1216, 281, 1168, 32, 16
+FILE_NAME_SIZE, FILE_TAG_SIZE = 128 + 16, 32
 MAX_PEOPLE = 51
 MAX_RECORD = 512 * 1024
 PIECE = 128  # bytes of text per mark; at least the size of a mark
@@ -60,6 +65,14 @@ class Instant:
         name = data[8:8 + NAME_SIZE].rstrip(b"\0").decode("latin-1")
         sender = sender.encode("latin-1", "replace")[:NAME_SIZE - 1].ljust(NAME_SIZE, b"\0")
         self.add(data[:8], (name, record(INSTANT, data[:8] + sender + public + rest)))
+
+
+class Outside:
+    """A mail to addresses on the internet, which cannot be locked."""
+
+    def __init__(self, data: bytes):
+        """Raises ValueError."""
+        self.subject, self.file_name, self.text = data.split(b"\0", 2)
 
 
 class Sealed:

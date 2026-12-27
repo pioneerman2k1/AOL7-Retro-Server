@@ -2,6 +2,8 @@ import unittest
 
 import chat
 import fdo
+import mail
+import oscar
 import pages
 import windows
 from server import Link
@@ -10,6 +12,9 @@ from server import Link
 class AnyMember:
     def check(self, name, password):
         return name
+
+    def load(self):
+        return {}
 
 
 class ChatTests(unittest.TestCase):
@@ -88,7 +93,7 @@ class ChatTests(unittest.TestCase):
         for n in range(chat.MOST):
             self.join(f"Member {n}", "Den")
         late = self.join("Late")
-        self.assertIn(b"Den is full.", b"".join(self.send(late, chat.ENTER, "Den")))
+        self.assertIn(b"Den is full", b"".join(self.send(late, chat.ENTER, "Den")))
         self.assertEqual(dict(self.rooms.list())["Den"], chat.MOST)
 
     def test_names_and_lines_are_cleaned_and_cut(self):
@@ -122,6 +127,94 @@ class ChatTests(unittest.TestCase):
         link.feed(b"\x2a\2\0\0" + len(said).to_bytes(2, "big") + said)
         self.assertEqual(len(log), 2)
         self.assertNotIn(b"a secret".hex(), str(log))
+
+
+class BuddyChatTests(ChatTests):
+    """Invitations to private rooms, as AOL's own Buddy Chat window sends them."""
+
+    def setUp(self):
+        super().setUp()
+        self.post, self.hub, self.limits = mail.Mail(), oscar.Hub(), {}
+        self.names = {"ann": "Ann", "bobbee": "Bob Bee", "cat": "Cat"}
+
+    def join(self, name, room=None):
+        members = AnyMember()
+        members.load = lambda: {k: {"name": n, "limit": self.limits.get(k)} for k, n in self.names.items()}
+        link = Link(members=members, rooms=self.rooms, post=self.post, hub=self.hub)
+        link.flap = True
+        link._token(b"Dd", fdo.stream(*(fdo.atom(fdo.DE_DATA, v.encode()) for v in (name, "secret"))), b"")
+        if room is not None:
+            self.send(link, chat.ENTER, room)
+        return link
+
+    def invite(self, link, names, room, message="You are invited to:"):
+        a = fdo.atom
+        body = fdo.stream(a(windows.RESPONSE_ID, b"\0\0\0\x08"), a((3, 11), b"\0\0\0\x0e"), *(
+            atom for tag, text in ((6, names), (2, message), (5, room), (7, ""), (11, "\1")) for atom in (
+                a(windows.CONTEXT_TAG, tag.to_bytes(4, "big")), a(fdo.DE_DATA, text.encode("latin-1")), a(windows.END_CONTEXT))))
+        out = b""
+        for piece in (body[:-10], body[-10:]):  # AOL cuts long ones
+            out += link._token(chat.INVITE, piece, b"\0\0" + piece)
+        return self.split(out + link.flush())
+
+    def number(self, link):
+        """The number of the invitation this member just got."""
+        got = b"".join(self.heard(link))
+        self.assertIn(chat.JOIN, got)
+        at = got.index(chat.JOIN) + 2
+        return got[at:at + 3]
+
+    def test_invited(self):
+        ann, bob, cat = map(self.join, ("Ann", "Bob Bee", "Cat"))
+        got = self.invite(ann, "bob BEE, Nobody", "Tree House")
+        self.assertIn(fdo.atom(windows.CONTEXT_RESPONSE, b"\0\0\0\x08") + fdo.atom(windows.CLOSE), got[0])
+        self.assertEqual(got[-1], b"CA\1Ann\0")
+        self.assertIn(b"Nobody", b"".join(got))
+        self.assertEqual(self.rooms.list(), [("Lobby", 0)])  # not shown to others
+        self.assertEqual(self.heard(cat), [])
+        number = self.number(bob)
+        self.assertIn(b"left this room", b"".join(self.send(cat, chat.JOIN, number)))  # it is not Cat's invitation
+        self.assertIn(b"or private", b"".join(self.send(cat, chat.ENTER, "treehouse")))
+        self.assertEqual(self.send(bob, chat.JOIN, number)[-2:], [b"CA\1Ann\0", b"CA\2Bob Bee\0"])
+        self.assertEqual(self.heard(ann), [b"CA\2Bob Bee\0"])
+        self.assertEqual(self.send(bob, chat.SAY, "hi"), [b"AA\2hi\0"])
+        self.assertEqual(self.heard(ann), [b"AA\2hi\0"])
+        self.assertEqual(len(self.invite(bob, "Cat", "Tree House")), 1)  # he stays where he is
+        self.assertEqual(self.send(cat, chat.JOIN, self.number(cat))[-1], b"CA\3Cat\0")
+
+    def test_room_that_has_ended(self):
+        ann, bob = map(self.join, ("Ann", "Bob Bee"))
+        self.invite(ann, "Bob Bee", "Den")
+        number = self.number(bob)
+        ann.end()
+        self.assertIn(b"left this room", b"".join(self.send(bob, chat.JOIN, number)))
+        self.join("Cat", "Den")  # the name is free again, for a room open to all
+        self.assertEqual(self.rooms.list(), [("Lobby", 0), ("Den", 1)])
+        self.assertIn(b"left this room", b"".join(self.send(bob, chat.JOIN, number)))
+
+    def test_refused(self):
+        ann, bob = self.join("Ann"), self.join("Bob Bee", "Den")
+        for names, room in (("", "x"), ("Bob Bee", " "), ("Ann", "x"), ("Cat", "x"), ("Bob Bee", "Lobby"), ("Bob Bee", "den"), ("a," * 60, "x")):
+            self.invite(ann, names, room)
+            self.assertNotIn(ann, self.rooms.places, (names, room))
+        self.assertEqual(self.heard(bob), [])
+        self.limits["bobbee"] = "kids"
+        self.invite(ann, "Bob Bee", "x")
+        self.limits.clear()
+        self.hub.items("Bob Bee")[(0, 1)] = ["Ann", oscar.DENY, b""]
+        self.invite(ann, "Bob Bee", "x")
+        self.assertEqual((self.heard(bob), self.rooms.guests), ([], {}))
+        self.limits["ann"] = "kids"
+        self.assertIn(b"turned off", b"".join(self.invite(self.join("Ann"), "Bob Bee", "x")))
+        damaged = b"\1\1\x7f" + fdo.atom(fdo.END)
+        self.assertIn(b"could not be read", ann._token(chat.INVITE, damaged, damaged))
+
+    def test_not_recorded(self):
+        self.assertNotIn("secret", Link._loggable(chat.INVITE + b"secret"))
+
+
+for name in [n for n in vars(ChatTests) if n.startswith("test_") and n not in vars(BuddyChatTests)]:  # only its helpers are wanted
+    setattr(BuddyChatTests, name, None)
 
 
 if __name__ == "__main__":

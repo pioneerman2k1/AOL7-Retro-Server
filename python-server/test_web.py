@@ -111,6 +111,19 @@ class FetchTests(unittest.TestCase):
         self.assertNotIn("private", str(self.site.seen))
         self.assertIn(b"no copy", self.page("/other")[1])
 
+    def test_saved_pages_are_asked_for_once(self):
+        self.web.mode = "2001"
+        for name in "abc":
+            self.site.pages[f"/web/20010701id_/http://site.example/{name}"] = 200, {"Content-Type": "text/html"}, name.encode() * 1000
+        with mock.patch.object(web, "MAX_KEPT", 3000):
+            for name in "aabcac":
+                self.assertTrue(self.web.answer(get(f"http://site.example/{name}")).endswith(name.encode() * 1000))
+        self.assertEqual([path[-1] for path, _ in self.site.seen], ["a", "b", "c", "a"])
+        self.assertEqual(self.web.kept_size, sum(map(len, self.web.kept.values())))
+        self.site.pages["/web/20010701id_/http://site.example/x"] = 429, {}, b"slow down"
+        self.assertIn(b"is busy", self.web.answer(get("http://site.example/x")))
+        self.assertNotIn("http://site.example/x", self.web.kept)
+
     def test_saved_page_without_www_keeps_its_address(self):
         self.web.mode = "2001"
         self.site.pages["/web/20010701id_/http://www.site.example/"] = \

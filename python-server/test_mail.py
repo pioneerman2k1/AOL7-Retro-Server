@@ -5,7 +5,9 @@ import zlib
 from pathlib import Path
 
 import fdo
+import files
 import mail
+import test_files
 import windows
 from server import Link
 
@@ -89,7 +91,7 @@ class MailTests(unittest.TestCase):
         self.assertEqual(b"".join(d for k, d in found if k == mail.BODY), body)
         self.assertEqual([d for k, d in found if k == mail.ADDRESS], [b"Ann\0", b"Cat\0"])
         self.assertEqual(dict(found)[mail.SENDER], b"Bob Bee\0")
-        self.assertEqual(dict(self.ask(ann, b"m7"))[mail.ROW_FLAGS], b"\1")
+        self.assertEqual(dict(self.ask(ann, b"m7"))[mail.ROW_FLAGS], b"\0")
         self.assertEqual([d for k, d in self.ask(bob, b"m8") if k == mail.ROW_TEXT], [b"Ann, Cat\0", b"News\0"])
 
     def test_every_piece_of_text_is_marked_as_text(self):
@@ -123,14 +125,88 @@ class MailTests(unittest.TestCase):
         self.assertEqual(self.post.rows("Ann", "new"), [])
         self.assertIn((mail.DONE, b""), self.send(bob))  # and it still works afterwards
 
-    def test_attached_file(self):
-        bob = self.join("Bob Bee")
+    def attach(self, link, data, name=b"C:\\My Documents\\a.txt", more=(), size=None):
+        """What AOL does to send a file; returns the last answer."""
         a = fdo.atom
-        said = self.ask(bob, mail.SEND, a(mail.KIND, b"\0\0"), a(mail.ADDRESS, b"Ann"), a(mail.ATTACHED),
-                        a((17, 21), b"a.txt"), a((17, 22), b"\0\0\0\5"), a((17, 8)), a(mail.END))
-        self.assertIn("Files cannot be attached", self.refusal(said))
+        self.assertEqual(self.ask(link, mail.SEND, a(mail.ATTACHED), a(mail.ATTACHED_KIND, mail.A_FILE), a(mail.FILE_NAME, name),
+                                  a(mail.FILE_SIZE, len(data).to_bytes(4, "big")), a(mail.ATTACHED_END)), [])
+        said = self.raw(link, mail.SEND + b"\0\0" + fdo.stream(a(mail.KIND, b"\0\0"), a(mail.ADDRESS, b"Ann"), a(mail.SUBJECT, b"Hi"),
+                                                              *more, a(mail.END)))
+        if said != [files.ABOUT + files.INFO]:
+            return said
+        said = self.raw(link, files.INFO + b"\0" + (len(data) if size is None else size).to_bytes(4, "little") + bytes(22))
+        for request in test_files.requests(data) if said[0][:3] == b"tf\x80" else ():
+            said = self.raw(link, files.BLOCKS + request)
+        return said
+
+    @staticmethod
+    def raw(link, said):
+        """The answers to a request, as they are."""
+        raw, found = link.feed(b"\x2a\2\0\0" + len(said).to_bytes(2, "big") + said), []
+        while raw:
+            size = int.from_bytes(raw[4:6], "big")
+            found.append(raw[6:6 + size])
+            raw = raw[6 + size:]
+        return found
+
+    def take(self, link, number):
+        """What Download does; returns the start and the file."""
+        *_, start = self.raw(link, files.TAKE + b"\0\0" + fdo.stream(fdo.atom(mail.ABOUT, number.to_bytes(4, "big"))))
+        blocks = []
+        while found := self.raw(link, files.GO + b"\0\0"):
+            blocks += found
+        return start, test_files.taken(blocks) if blocks else None
+
+    def test_attached_file(self):
+        log = []
+        ann, bob = self.join("Ann", log), self.join("Bob Bee", log)
+        data = b"a secret \x0d[]" * 3000
+        said = self.attach(bob, data)
+        self.assertEqual(said[0][:2], files.MORE)
+        self.assertIn((mail.DONE, b""), fdo.decode(said[1][2:]))
+        self.assertEqual(dict(self.ask(ann, b"m7"))[mail.ROW_FLAGS], b"\1")
+        found = self.open(ann, 1)
+        self.assertEqual((dict(found)[mail.FILE_NAME], dict(found)[mail.FILE_SIZE]), (b"a.txt\0", len(data).to_bytes(4, "big")))
+        for who in (ann, bob):
+            start, got = self.take(who, 1)
+            self.assertIn(b"a.txt", start)
+            self.assertEqual(got, data)
+        self.assertEqual(self.take(self.join("Cat"), 1)[1], None)
+        self.assertNotIn(b"a secret".hex(), str(log))
+        self.change(ann, 1, mail.DELETE)
+        self.assertEqual(self.post.db.execute("select count(*) from file").fetchone(), (1,))
+        self.change(bob, 1, mail.DELETE_SENT)
+        self.assertEqual(self.post.db.execute("select count(*) from file").fetchone(), (0,))
+
+    def test_files_that_cannot_be_sent(self):
+        bob = self.join("Bob Bee")
+        for size, words in ((0, "is empty"), (files.MAX_FILE + 1, "at most 10 MB"), (12, "could not be read")):
+            self.assertIn(words, self.refusal(fdo.decode(self.attach(bob, b"ten bytes!", size=size)[-1][2:])))
+        with unittest.mock.patch.object(mail, "MAX_FILES", 5):
+            self.assertIn("take up", self.refusal(fdo.decode(self.attach(bob, b"ten bytes!")[-1][2:])))
+        self.assertIn("no member here", self.refusal(fdo.decode(self.attach(bob, b"x", more=[fdo.atom(mail.ADDRESS, b"Zed")])[-1][2:])))
+        for stray in (files.BLOCKS + b"\0\0\0\1\2\3A", files.INFO + bytes(9), files.GO + b"\0\0"):
+            self.assertEqual(self.raw(bob, stray), [])
         self.assertIn((mail.DONE, b""), self.send(bob))
-        self.assertEqual(len(self.post.rows("Ann", "new")), 1)
+        self.assertEqual([row[5] for row in self.post.rows("Ann", "new")], [0])
+
+    def test_file_names(self):
+        for name, plain in ((b"C:\\dos\\a.txt", b"a.txt"), (b"../../etc/passwd", b"passwd"), (b"a:b?\x01.exe", b"a_b__.exe"), (b"\\", b"file"), (b"", b"file")):
+            self.assertEqual(mail.plain_name(name), plain)
+
+    def test_return_receipt(self):
+        ann, bob = self.join("Ann"), self.join("Bob Bee")
+        a = fdo.atom
+        self.ask(bob, mail.SEND, a(mail.RECEIPT, b"\1"), a(mail.KIND, b"\0\0"), *(a(mail.ADDRESS, n) for n in (b"Ann", b"Cat", b"Bob Bee")),
+                 a(mail.SUBJECT, b"Hi"), a(mail.END))
+        self.assertEqual(len(self.post.rows("Bob Bee", "new")), 1)
+        for _ in range(2):  # reading it again says nothing
+            self.open(ann, 1)
+            self.assertEqual([(r[2], r[3]) for r in self.post.rows("Bob Bee", "new")][0], ("AOL", "Return Receipt"))
+            self.assertEqual(len(self.post.rows("Bob Bee", "new")), 2)
+        self.assertRegex(b"".join(d for k, d in self.open(bob, 2) if k == mail.BODY), rb"^Ann read the mail that you sent on .*\. It was read on .*\.$")
+        self.open(bob, 1)
+        self.assertEqual(len(self.post.rows("Bob Bee", "new")), 2)  # not about oneself
 
     def test_too_long(self):
         a = fdo.atom

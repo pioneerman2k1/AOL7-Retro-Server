@@ -19,6 +19,7 @@ VERSION = bytes.fromhex("00000001")
 FAMILIES = {1: 3, 2: 1, 3: 1, 4: 1, 9: 1, 0x13: 3}  # family -> version
 MAX_ITEMS, MAX_ITEM, MAX_MESSAGE, MAX_PROFILE = 1000, 1024, 8000, 4096
 MAX_BUFFER = 70000  # one full FLAP frame
+REPORTS, MAX_REPORTS, MAX_COMMENT, MAX_NAME = "reports.txt", 1_000_000, 1000, 97
 BUDDY, DENY, MODE = 0, 3, 4  # kinds of list items
 PERMIT = 2
 NOT_ONLINE, NOT_SENT, NOT_SUPPORTED, TOO_LONG = 4, 5, 8, 0x0A  # error codes
@@ -93,6 +94,12 @@ class Hub:
                                  in json.loads(path.read_text(encoding="utf-8"))}
         return self.lists[k]
 
+    def online(self, name: str) -> list:
+        """The buddies this member can see now."""
+        with self.lock:
+            session = self.sessions.get(key(name))
+            return session.online() if session else []
+
     def save(self, name: str):
         if not self.folder:
             return
@@ -102,6 +109,20 @@ class Hub:
         temporary = path.with_name(path.name + ".new")
         temporary.write_text(json.dumps(rows), encoding="utf-8")
         os.replace(temporary, path)
+
+    def report(self, sender: str, about: str, comment: str) -> bool:
+        """Keep a member's complaint for the server's owner, in a file beside the lists."""
+        if not self.folder:
+            return False
+        self.folder.mkdir(mode=0o700, exist_ok=True)
+        path = self.folder / REPORTS
+        if path.exists() and path.stat().st_size > MAX_REPORTS:
+            return False
+        line = " ".join("".join(c if c.isprintable() else " " for c in part) for part in (
+            time.strftime("%Y-%m-%d %H:%M"), f"{sender} reports {about[:MAX_NAME]}:", comment[:MAX_COMMENT]))
+        with path.open("a", encoding="utf-8") as file:
+            file.write(line.strip() + "\n")
+        return True
 
     def blocks(self, owner: str, other: str) -> bool:
         """Has ``owner`` chosen not to be reached by ``other``?"""
@@ -128,6 +149,7 @@ class Session:
         self.buf = bytearray()
         self.seq = 0
         self.started = self.ready = False
+        self.reports = 0
         self.flap(HELLO, VERSION)  # the server speaks first
         self.since = int(time.time())
         self.watching = set()  # buddies named by the client itself, not in the stored list
@@ -274,6 +296,9 @@ class Session:
             return None
         return other
 
+    def online(self) -> list:
+        return sorted((other.name for n in self.buddies() if (other := self.reach(n))), key=str.lower)
+
     def show_buddies(self, names):
         for name in names:
             if other := self.reach(name):
@@ -294,6 +319,15 @@ class Session:
         self.snac(4, 5, struct.pack(">HIHHHI", 0, 0x0B, MAX_MESSAGE, 999, 999, 0), request)
 
     on_04_02 = ignore  # message settings
+
+    def on_04_12(self, data, request):  # the Notify AOL button; the message itself is not part of it
+        name = read_names(data[:1 + data[0]])[0]
+        size = struct.unpack_from(">H", data, 1 + data[0])[0]
+        comment = data[3 + data[0]:3 + data[0] + size].decode("latin-1")
+        if self.reports >= 10 or not self.hub.report(self.name, name, comment):
+            return self.snac(4, 1, struct.pack(">H", NOT_SENT), request)
+        self.reports += 1
+        self.snac(4, 0x13, b"", request)
 
     def on_04_06(self, data, request):
         cookie, channel = data[:8], struct.unpack_from(">H", data, 8)[0]

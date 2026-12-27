@@ -1,0 +1,58 @@
+"""My AOL: a page of the member's own, with mail, buddies, news and favorite keywords (kept in favorites.json)."""
+import html
+import json
+import os
+import threading
+from pathlib import Path
+
+import pages
+import sites
+from accounts import key
+
+FILE = Path(__file__).with_name("favorites.json")
+MOST = 30
+
+
+class Favorites:
+    def __init__(self, path: Path = None):
+        self.path, self.lock = path, threading.Lock()  # without a path they are kept in memory only
+        self.all = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+
+    def get(self, name: str) -> list:
+        return self.all.get(key(name), [])
+
+    def change(self, name: str, keyword: str, add: bool):
+        keyword = sites.key(keyword)
+        with self.lock:
+            now = [k for k in self.get(name) if k != keyword]
+            if add and keyword in sites.directory.load().sites and len(now) < MOST:
+                now.append(keyword)
+            self.all[key(name)] = now
+            if self.path:
+                temporary = self.path.with_name(self.path.name + ".new")
+                temporary.touch(mode=0o600)
+                temporary.write_text(json.dumps(self.all), encoding="utf-8")
+                os.replace(temporary, self.path)
+
+
+class Me:
+    """What the web pages know about the member who asks for them."""
+
+    def __init__(self, name: str, kids: bool, post, hub, favorites: Favorites):
+        self.name, self.kids, self.post, self.hub, self.favorites = name, kids, post, hub, favorites
+
+    def my_aol(self, query: dict, own: bool) -> bytes:
+        """``own`` is False for requests that another web site caused; those change nothing."""
+        for action in ("add", "remove"):
+            if own and query.get(action):
+                self.favorites.change(self.name, query[action][0][:60], action == "add")
+        found = sites.directory.load().sites
+        mail = "You have new mail." if self.post.unread(self.name) else "No new mail."
+        buddies = ", ".join(html.escape(n) for n in self.hub.online(self.name)) or "None of your buddies are online."
+        news = "".join(f"<li>{html.escape(pages.title_of(k))}" for k in pages.stories())
+        links = "".join(f'<li>{sites.link(found[k].address, found[k].title)} <font size="1">({sites.link("myaol?remove=" + k, "remove")})</font>'
+                        for k in self.favorites.get(self.name) if k in found) or "<li>Nothing yet. Add a keyword below, for example nick."
+        return sites.page("My AOL", f"<p>Hello, <b>{html.escape(self.name)}</b>!</p><p><b>Mail:</b> {mail}</p><p><b>Buddies online:</b> {buddies}</p>"
+                                    f"<p><b>AOL News</b> (keyword: news)</p><ul>{news}</ul><p><b>My favorites</b></p><ul>{links}</ul>"
+                                    '<form action="myaol">Keyword: <input name="add" size="20"> <input type="submit" value="Add"></form>'
+                                    f'<hr size="1">{sites.link("keywords", "All keywords")}')

@@ -6,4 +6,8 @@ struct mail *mail_new(struct secure *link, const char *folder, BOOL (*send)(void
 BOOL mail_from_aol(struct mail *m, const BYTE *data, size_t size);
 /* The server said this; for secure_read. */
 BOOL mail_from_server(void *mail, const BYTE *data, size_t size);
+/* The server disappeared: signs AOL off. TRUE if a member was online. */
+BOOL mail_lost(struct mail *m);
+/* Has the server said nothing for too long? It speaks every 30 seconds, if it is new enough to. */
+BOOL mail_silent(struct mail *m);
 void mail_end(struct mail *m);

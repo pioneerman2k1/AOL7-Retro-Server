@@ -1,6 +1,8 @@
 Welcome, {name}!
 You are online.
 
-This is a small, privately run server, rebuilt from scratch so AOL 7.0 has somewhere to sign on to again.
+AOL News:
+{headlines}
 
-Use the buttons below, or press Ctrl+K and type a keyword.
+Press Ctrl+K and type a keyword, such as nick, weather, espn or quotes. Keyword: keywords shows them all.
+{buttons: news, help, about}

@@ -142,6 +142,17 @@ class Buddies(unittest.TestCase):
             self.hub.items("Bob Example")[0, 1] = ["", oscar.MODE, tlv(0xCA, bytes([mode]))]
             self.assertEqual(self.hub.blocks("Bob Example", "Ann Example"), blocked, mode)
 
+    def test_reports_are_kept_for_the_owner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bob = Member(oscar.Hub(Path(folder)), "Bob Example")
+            comment = b"rude\r\n2026 fake line"
+            for _ in range(11):
+                bob.ask(4, 0x12, oscar.text("Ann Example") + struct.pack(">H", len(comment)) + comment)
+            self.assertEqual(bob.kinds(), [(4, 0x13)] * 10 + [(4, 1)])
+            lines = (Path(folder) / "reports.txt").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 10)
+            self.assertIn("Bob Example reports Ann Example: rude  2026 fake line", lines[0])
+
     def test_kept_on_disk(self):
         with tempfile.TemporaryDirectory() as folder:
             Member(oscar.Hub(Path(folder)), "Bob Example").ask(0x13, 8, item("Ann Example", 1, 5, 0, b"\1"))

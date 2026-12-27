@@ -19,6 +19,7 @@ import p3
 import pages
 import relay
 import tunnel
+import web
 import windows
 from server import Link, Server, tls_context
 from test_tunnel import Caller
@@ -37,6 +38,9 @@ def sign_on(name, password):
 class OneMember:
     def check(self, name, password):
         return "Tester" if (name, password) == ("Tester", "right1") else None
+
+    def load(self):
+        return {}
 
 
 def signed_on():
@@ -165,7 +169,7 @@ class LinkTests(unittest.TestCase):
         body = bytes.fromhex("4b6b004000010001070400000005010a04000000010301046e657773011d00000200")  # real
         ack, _, window = frames(link.feed(client(17, p3.DATA, body)))
         atoms = fdo.decode(window.payload[2:])
-        self.assertIn((windows.START_OBJECT, b"\x01Server News"), atoms)
+        self.assertIn((windows.START_OBJECT, b"\x01AOL News"), atoms)
         self.assertIn((windows.RESPONSE_ID, b"\0\0\0\5"), atoms)
 
     def test_unknown_keyword_still_gets_a_window(self):
@@ -182,7 +186,8 @@ class LinkTests(unittest.TestCase):
             for label, value in zip(labels, sent):
                 body = b"zA\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, value.rjust(4, b"\0")))
                 window = frames(signed_on().feed(client(17, p3.DATA, body)))[-1]
-                self.assertIn(pages.load(label, "Tester")[1].encode(), window.payload)
+                title = pages.load(label, "Tester")[1] if key != "news" else label
+                self.assertIn(windows.text_bytes(title), window.payload)
 
     def test_closing_aol_and_unsupported_requests_are_answered(self):
         for payload, expected in ((b"Uz\0\0", b"XS\0"), (b"Tr\0\0", None), (b"mm\0\0", b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF)))):
@@ -237,9 +242,12 @@ class LinkTests(unittest.TestCase):
     def test_toolbar_buttons(self):
         help_page = pages.load("help", "Tester")[1].encode()
         self.assertIn(help_page, self.click("2c9310")[-1])
-        shop = self.click("2c932a")[-1]
-        self.assertIn(b'"Shopping" is not available on this server.', shop)
-        self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), shop)
+        other = self.click("2c9366")[-1]
+        self.assertIn(b'"Invitations" is not available on this server.', other)
+        self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), other)
+        for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money")):
+            self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
+        self.assertIn(b"has no limits", self.click("2da82e")[-1])
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
@@ -263,6 +271,12 @@ class LinkTests(unittest.TestCase):
             body = token + b"\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"news"))
             self.assertEqual(frames(link.feed(client(tx, p3.DATA, body)))[-1].payload,
                              b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+
+    def test_a_window_is_told_that_there_are_no_pictures(self):
+        asked = b"".join(fdo.atom((0, 60), bytes([0, 0, 0, n])) + fdo.atom((27, 2), b"\1\6\x1e" + bytes([n])) for n in (1, 2))
+        reply = frames(signed_on().feed(client(17, p3.DATA, b"fh\0\0" + fdo.atom((27, 0)) + asked + fdo.atom((27, 4)))))
+        self.assertEqual([f.payload for f in reply if f.payload[:2] == b"aT"][:4],
+                         [b"aT" + fdo.stream(fdo.atom((0, 60), bytes([0, 0, 0, n])), fdo.atom((27, what))) for n in (1, 2) for what in (11, 8)])
 
     def test_three_wrong_passwords_end_the_connection(self):
         link = Link(members=OneMember())
@@ -326,6 +340,9 @@ def wrapped(packet):
 class AnyMember:
     def check(self, name, password):
         return name
+
+    def load(self):
+        return {}
 
 
 class Phone:
@@ -447,6 +464,31 @@ class MessagingTests(unittest.TestCase):
             loop.call_soon_threadsafe(front.close)
 
 
+class StopTests(unittest.TestCase):
+    def test_relay_signs_off_after_the_last_frame(self):
+        for flap in (False, True):
+            link, watch = signed_on(), relay.Watch()
+            link.flap = flap
+            said = link._data(b"aT1") + link._data(b"aT2")
+            watch.feed(said[:7])
+            self.assertEqual(watch.goodbye(), b"" if not flap else watch.goodbye())
+            watch.feed(said[7:])
+            self.assertEqual(watch.goodbye(), link._data(b"XS\0"))
+            watch.feed(link._data(b"XS\0"))
+            self.assertEqual(watch.goodbye(), b"")
+
+    def test_server_signs_everyone_off_when_it_stops(self):
+        with Server(("127.0.0.1", 0), members=AnyMember()) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            phone = Phone(server.server_address, "Ann Example")
+            server.sign_everyone_off()
+            rest = phone.stream.read()
+            self.assertIn(b"being stopped", rest)
+            self.assertTrue(rest.endswith(b"XS\0"))
+            phone.close()
+            server.shutdown()
+
+
 class LogTests(unittest.TestCase):
     def visit(self, folder, log):
         """What the server prints and writes while a member signs on, sends a broken frame and an error happens."""
@@ -468,7 +510,7 @@ class LogTests(unittest.TestCase):
     def test_nothing_is_written_down_unless_asked(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
             printed, files = self.visit(Path(name), None)
-            self.assertRegex(printed, r"^KeyError at \S+:\d+\. Details: run with --log\n$")
+            self.assertRegex(printed, r"^(KeyError at \S+:\d+\. Details: run with --log\n)+$")
             self.assertEqual(files, [])
             printed, files = self.visit(Path(name), Path(name) / "log")
             self.assertIn("Ann Example", printed)

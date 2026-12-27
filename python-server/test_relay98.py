@@ -12,16 +12,19 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import zlib
 from pathlib import Path
 
 import accounts
 import fdo
+import files
 import mail
 import oscar
 import p3
 import sealed
 import server
+import test_files
 import tunnel
 from test_tunnel import Caller
 from tunnel import ACK, SYN
@@ -68,7 +71,7 @@ class Relay:
         includes = (TOOL / "libc98", TOOL, libs / "include", cifra, libs / "deps" / "micro-ecc", TOOL / "libs" / "mlkem-native" / "mlkem")
         sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "seal", "unpack")]
         subprocess.run([CLANG, "--target=i686-pc-windows-msvc", "-march=pentium", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
-                        "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST",
+                        "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST", "-DSILENCE=4",
                         "-D__thread=", "-DPTLS_HAVE_LOG=0", "-DPTLS_MINICRYPTO_HAVE_X25519MLKEM768=1", "-DuECC_PLATFORM=uECC_arch_other",
                         f"-DLOCAL_PORT={self.port}", f"-DSECURE_PORT={far}", *(f"-I{p}" for p in includes),
                         "-o", folder / "relay.exe", folder / "main.c", *sources, TOOL / "libc98" / "libc98.c", *OBJECTS.glob("*.obj"),
@@ -207,7 +210,7 @@ class Aol:
                 data, self.buf = bytes(self.buf[6:end]), self.buf[end:]
             elif not self.flap and (frame := p3.decode(self.buf)) is not None:
                 assert isinstance(frame, p3.Frame) and frame.crc_ok, frame
-                data = frame.payload
+                data, self.last_tx = frame.payload, frame.tx
             else:
                 more = self.s.recv(65536)
                 assert more, "connection closed"
@@ -226,6 +229,49 @@ class Aol:
             self.say(mail.SEND, a(mail.LARGE_PART, packed[i:i + 500]))
         return self.ask(mail.SEND, a(mail.LARGE_END), a(mail.KIND, b"\0\0"), *(a(mail.ADDRESS, n) for n in to),
                         a(mail.SUBJECT, subject), a(mail.END), a(fdo.END))
+
+    def raw(self) -> bytes:
+        """The next request from the server that is about a file, as it is."""
+        while True:
+            if self.flap and len(self.buf) >= 6 and len(self.buf) >= (end := 6 + int.from_bytes(self.buf[4:6], "big")):
+                data, self.buf = bytes(self.buf[6:end]), self.buf[end:]
+            elif not self.flap and (frame := p3.decode(self.buf)) is not None:
+                assert isinstance(frame, p3.Frame) and frame.crc_ok, frame
+                data, self.last_tx = frame.payload, frame.tx
+            else:
+                more = self.s.recv(65536)
+                assert more, "connection closed"
+                self.buf += more
+                continue
+            if data and data[:2] not in (b"yc", b"aT", b"at"):
+                return data
+
+    def attach(self, to: bytes, name: bytes, data: bytes, piece: int = 118) -> list:
+        a = fdo.atom
+        self.say(mail.SEND, a(fdo.START), a(mail.START, b"\0\0\0\1"), a(mail.BODY, b"see the file"))
+        self.say(mail.SEND, a(mail.ATTACHED), a(mail.ATTACHED_KIND, mail.A_FILE), a(mail.FILE_NAME, name),
+                 a(mail.FILE_SIZE, len(data).to_bytes(4, "big")), a(mail.ATTACHED_END), a(fdo.END))
+        self.say(mail.SEND, a(mail.KIND, b"\0\0"), a(mail.ADDRESS, to), a(mail.SUBJECT, b"a file"), a(mail.END), a(fdo.END))
+        assert (got := self.raw()) == files.ABOUT + files.INFO, got
+        self.frame(files.INFO + b"\0" + len(data).to_bytes(4, "little") + bytes(14) + name[:6] + b"\0\0")
+        assert (got := self.raw())[:3] == b"tf\x80", got
+        for number, request in enumerate(test_files.requests(data, piece), 1):
+            self.frame(files.BLOCKS + request)
+            assert (got := self.raw())[:6] == files.MORE + number.to_bytes(4, "big"), got
+        return self.hear()
+
+    def take(self, number: int) -> tuple:
+        """Name and contents of the file of a message."""
+        self.say(files.TAKE, fdo.atom(mail.ABOUT, number.to_bytes(4, "big")))
+        while (start := self.raw())[:2] != files.START:
+            pass
+        blocks = []
+        while not blocks or blocks[-1][:2] != files.LAST:
+            if not blocks or blocks[-1][:2] == files.GROUP_END:
+                self.frame(files.GO + b"\0\0")
+            blocks.append(self.raw())
+        size = start[10]
+        return start[21:21 + size], test_files.taken(blocks)
 
     def list(self, token: bytes) -> list:
         """[(number, subject), ...]"""
@@ -319,6 +365,9 @@ class LockedMailTests(unittest.TestCase):
         shutil.rmtree(cls.folder, ignore_errors=True)
 
     def setUp(self):
+        beat = mock.patch.object(sealed, "BEAT", 1)
+        beat.start()
+        self.addCleanup(beat.stop)
         self.post = mail.Mail()
         context = server.tls_context(self.folder / "server.crt", self.folder / "server.key")
         self.server = server.Server(("127.0.0.1", self.far), self.folder / "captures", context, self.members, post=self.post)
@@ -391,6 +440,78 @@ class LockedMailTests(unittest.TestCase):
         self.assertEqual(subject, b"open")
         self.assertRegex(body, rb"^<B>\[Not encrypted: [^<]*</B><BR><BR>(plain ){100}$")
 
+    def test_files_are_locked(self):
+        ann, bob = self.both()
+        real, requests = server.Link._file_arrives, []
+        with mock.patch.object(server.Link, "_file_arrives", lambda link, raw: (requests.append(raw), real(link, raw))[1]):
+            for number, (data, piece) in enumerate(((test_files.DATA, 118), (b"noon", 118), (b"noon " * 9000, 251), (bytes(60000), 9)), 1):
+                sender, reader, to = ((ann, bob, b"Bob Bee"), (bob, ann, b"Ann"))[number % 2]
+                self.assertSent(sender.attach(to, b"C:\\My Documents\\noon%d.txt" % number, data, piece))
+                for who in (reader, sender):
+                    who.list(b"m7" if who is reader else b"m8")
+                    who.say(mail.OPEN, fdo.atom(mail.WHICH, number.to_bytes(4, "big")))
+                    found = []
+                    while (fdo.WAIT_OFF, b"") not in found:
+                        found += who.hear()
+                    self.assertEqual(dict(found)[mail.FILE_NAME], b"noon%d.txt\0" % number)
+                    self.assertEqual(who.take(number), (b"noon%d.txt" % number, data))
+        self.assertTrue(all(len(r) == 4 or r[4:] == b"\2\2" for r in requests))
+        kept = self.post.db.execute("select name, data, tag from file").fetchall()
+        self.assertEqual({(len(name), len(tag)) for name, _, tag in kept}, {(sealed.FILE_NAME_SIZE, sealed.FILE_TAG_SIZE)})
+        self.assertFalse(any(b"noon" in name + data for name, data, _ in kept))
+        for log in (self.folder / "captures").iterdir():
+            self.assertNotIn("noon".encode().hex(), log.read_text())
+
+    def test_changed_file_is_not_delivered(self):
+        ann, bob = self.both()
+        self.assertSent(ann.attach(b"Bob Bee", b"a.exe", bytes(9000)))
+        self.post.db.execute("update file set data = zeroblob(9000)")
+        bob.open(1)
+        with self.assertRaises((AssertionError, OSError)):
+            bob.take(1)
+
+    def test_file_that_was_exchanged_for_an_open_one(self):
+        ann, bob = self.both()
+        self.assertSent(ann.attach(b"Bob Bee", b"a.exe", bytes(9000)))
+        self.post.db.execute("update file set name=?, tag=?", (b"virus.exe", b""))
+        bob.say(mail.OPEN, fdo.atom(mail.WHICH, b"\0\0\0\1"))
+        found = []
+        while (fdo.WAIT_OFF, b"") not in found:
+            found += bob.hear()
+        self.assertNotIn(b"virus", dict(found)[mail.FILE_NAME])
+        with self.assertRaises((AssertionError, OSError)):
+            bob.take(1)
+
+    def test_mail_to_the_internet(self):
+        """Readable only if every address has an @, whatever the server says."""
+        ann, _ = self.both()
+        self.post.internet = mock.Mock()
+        self.assertSent(ann.send([b"x@example.org"], b"Hi  there", b"words"))
+        self.assertSent(ann.attach(b"x@example.org", b"C:\\a.bin", test_files.DATA))
+        (_, to, draft, file), (_, _, second, attached) = [call.args for call in self.post.internet.send.call_args_list]
+        self.assertEqual((to, draft.subject, draft.body, file), (["x@example.org"], "Hi there", b"words", None))
+        self.assertEqual((second.body, attached.name, attached.data), (b"see the file", b"a.bin", test_files.DATA))
+        seen = []
+        real = server.Link._send_mail
+        with mock.patch.object(server.Link, "_send_mail", lambda link, body: (seen.append((body, link.locked)), real(link, body))[1]):
+            answer = ann.send([b"x@example.org", b"Bob Bee"], b"subject", b"words")
+        self.assertIn((mail.FAILED, b""), answer)
+        self.assertIsInstance(seen[-1][1], str)
+        self.assertFalse(any(b"subject" in body or b"words" in body for body, _ in seen))
+        self.assertSent(ann.send([b"Bob Bee"], b"s", b"secret"))  # and the next one is locked again
+        self.assertNotIn(b"secret", self.post.db.execute("select body from message order by id desc").fetchone()[0])
+
+    def test_file_that_nobody_asked_for_stays_on_the_pc(self):
+        ann, _ = self.both()
+        seen = []
+        with mock.patch.object(server.Link, "_file_arrives", lambda link, raw: seen.append(raw) or b""):
+            ann.frame(files.BLOCKS + test_files.requests(b"a secret")[0])
+            for _ in range(100):
+                if seen:
+                    break
+                time.sleep(0.05)
+        self.assertEqual(seen, [b"\0\0\0\1"])
+
     def test_changed_mail_is_not_shown(self):
         ann, bob = self.both()
         for i in range(3):
@@ -449,6 +570,44 @@ class LockedMailTests(unittest.TestCase):
         self.assertNotIn(b"words", shown)
 
     # instant messages
+
+    def assertSignedOff(self, aol, before=()):
+        """The sign-off is the next frame in order, and then the connection ends."""
+        aol.s.settimeout(8)
+        while more := aol.s.recv(65536):
+            aol.buf += more
+        if aol.flap:
+            self.assertEqual(bytes(aol.buf[-9:-7] + aol.buf[-5:]), b"\x2a\2\0\3XS\0")
+            return
+        last = [f for f in iter(lambda: p3.decode(aol.buf), None)][-1]
+        self.assertEqual((last.payload, last.kind, last.crc_ok), (b"XS\0", p3.DATA, True))
+        self.assertEqual(last.tx, p3.next_seq(aol.last_tx) if not before else last.tx)
+
+    def test_server_that_is_stopped_says_goodbye(self):
+        ann, bob = self.both()
+        self.server.sign_everyone_off()
+        self.assertEqual(self.server.talks, set())
+        for aol in (ann, bob):
+            while not any(b"being stopped" in data for _, data in aol.hear()):
+                pass
+            self.assertSignedOff(aol, "a window")
+
+    def test_server_that_crashes(self):
+        ann, bob = self.both()
+        ann.list(b"m7")
+        for talk in list(self.server.talks):
+            talk.request.shutdown(socket.SHUT_RDWR)
+        self.assertSignedOff(ann)
+        self.assertSignedOff(bob)
+
+    def test_server_that_falls_silent(self):
+        ann, _ = self.both()
+        time.sleep(5)  # longer than the relay waits; the signs of life keep it going
+        ann.list(b"m7")
+        with mock.patch.object(sealed, "BEAT", 1000):
+            start = time.monotonic()
+            self.assertSignedOff(ann)
+            self.assertGreater(time.monotonic() - start, 2)
 
     def talkers(self, pieces=(536, 536)):
         ann, bob = self.both()

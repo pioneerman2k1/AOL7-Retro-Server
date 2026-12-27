@@ -132,3 +132,38 @@ BOOL open_text(const BYTE sender[PUBLIC_SIZE], const BYTE head[HEAD_SIZE], const
     return !memcmp(digest, head + HASH_AT, 32)
         && !cf_chacha20poly1305_decrypt(message_key, numbered(number, 2), NULL, 0, locked, size - TAG_SIZE, locked + size - TAG_SIZE, text);
 }
+
+void file_name_lock(const BYTE message_key[32], const char name[FILE_NAME_ROOM], BYTE locked[FILE_NAME_ROOM + TAG_SIZE]) {
+    BYTE number[12];
+    cf_chacha20poly1305_encrypt(message_key, numbered(number, 3), NULL, 0, (const BYTE *)name, FILE_NAME_ROOM, locked, locked + FILE_NAME_ROOM);
+}
+
+BOOL file_name_open(const BYTE message_key[32], const BYTE locked[FILE_NAME_ROOM + TAG_SIZE], char name[FILE_NAME_ROOM]) {
+    BYTE number[12];
+    return !cf_chacha20poly1305_decrypt(message_key, numbered(number, 3), NULL, 0, locked, FILE_NAME_ROOM, locked + FILE_NAME_ROOM, (BYTE *)name);
+}
+
+void file_start(struct file_lock *f, const BYTE message_key[32]) {
+    static const char NAME[] = "AOL7 server file 1";
+    static const BYTE NONCE[8]; /* always the same, as every file has its own key */
+    BYTE keys[64];
+    ptls_hkdf_expand(&ptls_minicrypto_sha256, keys, sizeof keys, ptls_iovec_init(message_key, 32), ptls_iovec_init(NAME, sizeof NAME));
+    cf_chacha20_init(&f->stream, keys, 32, NONCE);
+    cf_hmac_init(&f->check, &cf_sha256, keys + 32, 32);
+    ptls_clear_memory(keys, sizeof keys);
+}
+
+void file_lock(struct file_lock *f, BYTE *data, size_t size) {
+    cf_chacha20_cipher(&f->stream, data, data, size);
+    cf_hmac_update(&f->check, data, size);
+}
+
+void file_open(struct file_lock *f, BYTE *data, size_t size) {
+    cf_hmac_update(&f->check, data, size);
+    cf_chacha20_cipher(&f->stream, data, data, size);
+}
+
+void file_end(struct file_lock *f, BYTE tag[FILE_TAG_SIZE]) {
+    cf_hmac_finish(&f->check, tag);
+    ptls_clear_memory(f, sizeof *f);
+}

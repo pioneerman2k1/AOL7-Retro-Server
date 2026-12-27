@@ -14,7 +14,10 @@ LOBBY = "Lobby"
 MOST = 23        # people in one room
 MAX_NAME = 20    # characters in a room's name
 MAX_LINE = 200   # characters in one line
-ENTER, SAY, LEAVE = b"zR", b"zT", b"zL"           # our own tokens, sent by the windows below
+ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
+INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
+MAX_INVITED = 50  # names in one invitation
+MAX_INVITATION = 8000  # bytes
 ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
 TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects the text and the list
 TYPED_TAG = b"\2\0"                              # not below 256: the people in the list have those
@@ -48,11 +51,14 @@ class Rooms:
         self.lock = threading.Lock()
         self.rooms = {}   # key -> Room, only while somebody is in it
         self.places = {}  # member -> (Room, number)
+        self.guests = {}  # key of a private room -> keys of those who may enter, as long as it exists
+        self.invited = {}  # number of an invitation -> (key of the guest, room)
+        self.invitations = 0
 
     def list(self) -> list:
-        """(name, people) for every room, the lobby first even when it is empty."""
+        """(name, people) for every room that is not private, the lobby first even when it is empty."""
         with self.lock:
-            found = {LOBBY: 0, **{room.name: len(room.people) for room in self.rooms.values()}}
+            found = {LOBBY: 0, **{room.name: len(room.people) for k, room in self.rooms.items() if k not in self.guests}}
         return sorted(found.items(), key=lambda item: (item[0] != LOBBY, item[0].lower()))
 
     def find(self, name: str) -> str:
@@ -62,9 +68,11 @@ class Rooms:
             return LOBBY if key(name) == key(LOBBY) else room.name if room else name
 
     def enter(self, member, name: str) -> bool:
-        """False if the room is full."""
+        """False if the room is full, or private and this member was not invited."""
         self.leave(member)
         with self.lock:
+            if key(member.name) not in self.guests.get(key(name), {key(member.name)}):
+                return False
             room = self.rooms.get(key(name)) or Room(name)
             number = next((n for n in range(1, MOST + 1) if n not in room.people), None)
             if number is None:
@@ -88,6 +96,36 @@ class Rooms:
                 room.tell(LEFT + bytes([number]))
             else:
                 del self.rooms[key(room.name)]
+                self.guests.pop(key(room.name), None)
+
+    def invite(self, member, name: str, guests: list) -> dict:
+        """Open a private room with this member in it, or ask more people in. Returns {key of a guest: number of the
+        invitation}, or nothing if the room belongs to others."""
+        with self.lock:
+            place, inside = key(name), self.places.get(member, (None, 0))[0]
+            if place == key(LOBBY) or place in self.rooms and self.rooms[place] is not inside:
+                return {}
+            fresh = place not in self.rooms
+            if fresh:
+                self.guests[place] = {key(member.name)}
+        if fresh and not self.enter(member, name):
+            return {}
+        with self.lock:
+            numbers = {}
+            for guest in guests:
+                if place in self.guests:
+                    self.guests[place].add(guest)
+                self.invitations = self.invitations % 0xFFFFFF + 1
+                self.invited[self.invitations] = guest, self.rooms[place]
+                numbers[guest] = self.invitations
+            self.invited = {n: found for n, found in self.invited.items() if self.rooms.get(key(found[1].name)) is found[1]}
+            return numbers
+
+    def accept(self, member, number: int) -> str:
+        """The name of the room this invitation is for, or "" if it is somebody else's or everybody has left the room."""
+        with self.lock:
+            guest, room = self.invited.get(number, ("", None))
+            return room.name if guest == key(member.name) and self.rooms.get(key(room.name)) is room else ""
 
     def say(self, member, text: str):
         text = clean(text, MAX_LINE)
@@ -99,6 +137,25 @@ class Rooms:
 
 def _text(text: str) -> bytes:
     return text.encode("latin-1", "replace") + b"\0"
+
+
+def read_invitation(body: bytes) -> tuple:
+    """(names, message, room, number to name the window by) from AOL's Buddy Chat window. Raises ValueError."""
+    fields, tag, window = {}, 0, b""
+    for kind, data in fdo.decode(body):
+        if kind == windows.RESPONSE_ID:
+            window = data
+        elif kind == windows.CONTEXT_TAG:
+            tag = int.from_bytes(data, "big")
+        elif kind == fdo.DE_DATA:
+            fields[tag] = data.decode("latin-1")
+    names = [clean(name, 40) for name in re.split(r"[,;\r\n]", fields.get(6, ""))]
+    return [name for name in names if name], clean(fields.get(2, ""), MAX_LINE), clean(fields.get(5, ""), MAX_NAME), window
+
+
+def invitation(sender: str, message: str, room: str, number: int) -> bytes:
+    text = f"{sender} invites you to a private chat room.\n\n{message} {room}\n\nWhat is said in chat rooms is not encrypted: the owner of the server can read it."
+    return windows.page(f"invitation{number}", "Buddy Chat Invitation", text, [("Go", JOIN + number.to_bytes(3, "big"))])
 
 
 def room_window(name: str, visit: int) -> bytes:

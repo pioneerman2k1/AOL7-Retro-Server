@@ -16,8 +16,10 @@ chat rooms and mail work** between the two builds, and **web pages** open in AOL
 - `names.py`: the list of screen names AOL offers at sign-on.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
-- `chat.py`: chat rooms.
+- `chat.py`: chat rooms, and Buddy Chat's private ones.
 - `mail.py`: mail between members, kept in `mail.db` (SQLite). `sealed.py`: the server's part in locked messages.
+- `files.py`: attached files. `internet.py`: mail to and from the internet.
+- `sites.py`, `keywords.txt`: keywords for web sites, and channels. `myaol.py`: My AOL. Their pages are at `start.test` in `web.py`.
 - `tunnel.py`: the private network inside the connection that messaging and the browser use.
 - `web.py`: the web proxy for AOL's browser.
 - `server.py`: the server.
@@ -85,6 +87,14 @@ message from "the Internet user"), and the full set of limits in the list-rights
 The US build asks the server for its Buddy List (menu) and IM window (button). Atom (73,0),
 which AOL's own buttons use, opens them: 07 the list, 10 (hex) a new message.
 
+Buddy icons travel inside the instant messages, and need nothing from the server. Notify AOL sends SNAC 04/12:
+the name, then a comment with a 2-byte length. The answer is an empty 04/13.
+
+## Pictures AOL does not have
+A window that names a missing picture stays hidden (the UK build's Address Book does). AOL asks with `fh`: for each picture
+a request number (0,60) and the picture's id (27,2). The answer repeats the number, then (27,11), "size unknown", to go on with the
+window, and in another stream (27,8), "there is none". AOL reports the rest with `fh` and `ff`, which need no answer.
+
 ## Chat rooms
 `chat.tol` runs a room once atom (11,0) is used on its window. It expects a view tagged 0x100
 and a list tagged 0x101, and takes these tokens (person = number in the room, 1 byte):
@@ -94,7 +104,12 @@ and a list tagged 0x101, and takes these tokens (person = number in the room, 1 
 
 The list tags its entries with the person's number, so no other field may have a tag that
 low. The window reports its end through criterion 2 (7 never came); the report must be answered
-or AOL shows an hourglass and then an error. Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
+or AOL shows an hourglass and then an error.
+
+Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file transfer. AOL sends `3Y` on the main connection, fields
+marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
+
+Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 
 ## Mail
 AOL's mail tool runs the mailbox, Read and Write windows. Requests, with the number of the
@@ -106,8 +121,11 @@ message in 4 bytes:
 - `mN`: send. Arrives in several requests up to atom (17,2). The text is HTML, packed with zlib
   and cut up with atoms (0,4) to (0,6). (17,4) says sent; (17,5) and (17,6) refuse with a reason.
 
-An attached file is announced in the message by (17,7), name (17,21), size (17,22) and (17,8);
-AOL would send the file itself afterwards. The server refuses such a message.
+An attached file is announced in the message by (17,7), kind (17,20), name (17,21), size (17,22) and (17,8). In a mail that is shown,
+these must come before the first piece of text and the kind must be 1, or AOL shows no file. Row flag 1 in a list means "has a file",
+2 "has a picture". `files.py` explains how files travel. AOL undoes the escape `5D` only after it has looked for `5D` and `5B`
+themselves, so other bytes must not be escaped. Without `tj` first, a file lands at the top of the disk. `eD` asks for a file.
+Atom (17,26) asks for a return receipt.
 
 A list is atom group 9, a message group 17; `mailbox()` and `message()` show the order. Each
 piece of text needs its type (0,22) in front, or AOL takes it for a file. Dates count seconds
@@ -179,7 +197,10 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - `seal.c`: how a mail is locked, described at its top. `mail98.c`: finds mail in AOL's traffic, and the records
   exchanged with the server. The protocol name `aol7-private` in the TLS handshake turns this on; other clients see
   "(Encrypted)" instead.
-- A relay never sends a mail readable: only atoms on a list (addresses, start, end) pass, the rest is locked or dropped.
+- A relay sends a mail readable only if every address typed has an @. Otherwise only atoms on a list (addresses, start, end) pass,
+  the rest is locked or dropped. The server has no say in this.
+- An attached file: ChaCha20 and HMAC-SHA256 with keys made from the message's key. A changed one ends the connection.
+- The server sends a sign of life every 30 seconds. After 100 seconds without one, the relay signs AOL off with `XS`.
 - `im98.c`: instant messages. They sit in TCP packets inside AOL's connection, which must keep their size. So the relay
   blanks the words there and sends them locked just before; the other relay puts them back in the same place.
   Packets that come again are blanked or repeated from memory, and anything damaged is blanked. Field types and
@@ -198,9 +219,10 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
   both kinds (2001 and today's); fetching them was tested apart from it.
 - Chat: no profile or private message from the list of people yet.
-- Buddy Chat, buddy icons, file transfer and warnings are not supported.
-- If the server stops mid-session AOL does not notice, and must be ended by hand.
-- Mail: no attachments, return receipts, address book or "Notify AOL"; nothing to or from the internet.
+- This AOL has no file transfer between members (use mail) and no warnings, so the server has neither.
+- Without the relay, AOL does not notice when the server disappears, and must be ended by hand.
+- The address book stays on the member's computer. AOL asks for a copy with `AN` ("ClientRequestList"), which gets no answer.
+- Internet mail was tested with stand-ins only.
 - Menu entries not listed in `FORMS` get a window without a proper title.
 
 ## Relation to the aol_server scripts

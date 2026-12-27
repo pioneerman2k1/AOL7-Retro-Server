@@ -6,6 +6,7 @@ import fdo
 GROUP, WINDOW, LIST, BUTTON, VIEW, EDIT = 0, 1, 4, 6, 8, 9  # object types
 START_OBJECT, START_SIBLING, END_OBJECT, CLOSE = (1, 0), (1, 1), (1, 2), (1, 3)
 RESPONSE_ID = (1, 7)     # ties a reply to the request that asked for it
+CONTEXT_RESPONSE = (1, 8)  # select the window a request came from
 CONTEXT_GID = (1, 9)     # select a window by its id
 CONTEXT_TAG, END_CONTEXT = (1, 10), (1, 29)  # select a field by its tag, and leave it
 UPDATE, APPEND, PRESET_GID, END_DATA = (1, 17), (1, 20), (1, 22), (1, 73)
@@ -22,6 +23,9 @@ COLUMN, ROW, CENTER = b"\x43", b"\x03", b"\x05"
 OPEN_PAGE = b"zA"        # our own token: a button asks for page number n
 SIGN_ON = b"zS"          # our own token: the sign-on form was sent
 TEXT_CHUNK = 200
+MISSING_ART = b"fh"      # a window needs pictures AOL does not have, and stays hidden until it knows
+ART_REQUEST = (0, 60)    # the number of the request for one picture, also in the answer
+NO_SIZE, NO_ART = (27, 11), (27, 8)  # no size: goes on with the window
 
 
 def number(key: str) -> int:
@@ -39,12 +43,18 @@ def text_bytes(text: str) -> bytes:
     return "\r\n".join(text.splitlines()).encode("latin-1", "replace")
 
 
+def no_art(asked: list) -> list:
+    """Tell AOL that the server does not have any of the pictures it asked for (atoms of its request)."""
+    return [fdo.stream(fdo.atom(ART_REQUEST, number), fdo.atom(what))
+            for kind, number in asked if kind == ART_REQUEST and len(number) == 4 for what in (NO_SIZE, NO_ART)]
+
+
 def close(key: str) -> bytes:
     return fdo.stream(fdo.atom(CONTEXT_GID, window_id(key)), fdo.atom(CLOSE), fdo.atom(UPDATE))
 
 
 def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"") -> bytes:
-    """A window with text and a row of (label, page key) buttons."""
+    """A window with text and a row of (label, page key) buttons. In place of a key, bytes are the request to send."""
     a, body = fdo.atom, text_bytes(text)
     atoms = [a(RESPONSE_ID, response_id)] if response_id else []
     atoms += [a(PRESET_GID, window_id(key)),
@@ -55,7 +65,8 @@ def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"") 
     if buttons:
         atoms += [a(START_SIBLING, bytes([GROUP])), a(ORIENTATION, ROW)]
         for i, (label, target) in enumerate(buttons):
-            action = fdo.atom(fdo.START_WAIT) + a(SEND_TOKEN_ARG, OPEN_PAGE + number(target).to_bytes(2, "big"))
+            request = target if isinstance(target, bytes) else OPEN_PAGE + number(target).to_bytes(2, "big")
+            action = fdo.atom(fdo.START_WAIT) + a(SEND_TOKEN_ARG, request)
             atoms += [a(START_SIBLING if i else START_OBJECT, bytes([BUTTON]) + text_bytes(label)),
                       a(SELECT_ACTION, action)]
         atoms.append(a(END_OBJECT))

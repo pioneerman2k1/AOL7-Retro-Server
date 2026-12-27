@@ -1,0 +1,153 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import accounts
+import myaol
+import oscar
+import pages
+import mail
+import sites
+import web
+from test_server import frames, signed_on
+from test_web import get
+
+
+def body(answer):
+    return answer.partition(b"\r\n\r\n")[2].decode()
+
+
+class KeywordTests(unittest.TestCase):
+    def setUp(self):
+        self.found = sites.Directory().load()
+
+    def test_every_line_of_the_list_is_read_and_no_keyword_is_there_twice(self):
+        lines = [l for l in sites.FILE.read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
+        entries = [s for c in self.found.channels for s in c.sites]
+        self.assertEqual(len(lines), len(entries) + len(self.found.channels))
+        words = [sites.key(w) for s in entries for w in s.keywords] + list(self.found.names)
+        self.assertEqual(sorted(w for w in words if words.count(w) > 1), [])
+        self.assertTrue(all(words))
+
+    def test_ways_to_type_a_keyword(self):
+        for typed in ("nick", "Nick", " N I C K ", "AOL Keyword: Nick", "keyword nick"):
+            self.assertEqual(self.found.sites[sites.key(typed)].address, "http://www.nick.com", typed)
+        self.assertEqual(sites.key("keyword"), "keyword")
+        self.assertIn("nickelodeon", self.found.near("nickelodean"))
+
+    def test_changes_are_seen_without_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "k.txt")
+            directory = sites.Directory(file)
+            self.assertEqual(directory.load().sites, {})
+            file.write_text("[A: a]\nfoo = Foo | foo.example\n")
+            self.assertEqual(directory.load().sites["foo"].address, "http://foo.example")
+            file.write_text("nonsense\n[A: a]\nbar, baz = Bar | bar.example/x\n")
+            self.assertEqual(sorted(directory.load().sites), ["bar", "baz"])
+
+    def test_kids_list(self):
+        self.assertTrue(self.found.for_kids("www.nick.com"))
+        self.assertTrue(self.found.for_kids("games.nick.com"))
+        self.assertFalse(self.found.for_kids("evilnick.com"))
+        self.assertFalse(self.found.for_kids("www.ebay.com"))
+
+
+class PageTests(unittest.TestCase):
+    def setUp(self):
+        self.post, self.hub = mail.Mail(), oscar.Hub()
+        self.favorites = myaol.Favorites()
+
+    def me(self, name="Test <User>", kids=False):
+        return myaol.Me(name, kids, self.post, self.hub, self.favorites)
+
+    def test_channels_open_even_with_the_web_off(self):
+        for mode in (web.OFF, "2001", web.LIVE):
+            page = body(web.Web(mode).answer(get(web.START + "kids"), self.me()))
+            self.assertIn("http://www.nick.com", page)
+            self.assertIn(web.about(mode).replace("'", "&#x27;"), page)
+        self.assertIn("nickelodeon", body(web.Web().answer(get(web.START + "keywords"), self.me())))
+        self.assertIn("turned off", body(web.Web().answer(get("http://www.nick.com/"), self.me())))
+
+    def test_quotes_ask_for_a_symbol(self):
+        page = web.Web("2001")
+        self.assertIn("Get Quote", body(page.answer(get(web.START + "money"), self.me())))
+        answer = page.answer(get(web.START + "money?s=ao%0d%0aX:l%3C"), self.me())
+        self.assertIn(b"location: " + web.QUOTES.encode() + b"AOXL\r\n", answer)
+
+    def test_kids_limit(self):
+        saved, asked = web.Web("2001"), []
+        saved._fetch = lambda method, url, headers, data: asked.append(url) or web.reply(200, "OK", {}, b"fine")
+        for url, more, allowed in (("http://www.nick.com/", [], True), ("http://www.ebay.com/", [], False),
+                                   ("http://pics.example/a.gif", ["Referer: http://www.nick.com/"], True),
+                                   ("http://pics.example/a.html", ["Referer: http://www.nick.com/"], False),
+                                   ("http://pics.example/a.gif", ["Referer: http://www.ebay.com/"], False)):
+            answer = body(saved.answer(get(url, *more), self.me(kids=True)))
+            self.assertEqual(answer == "fine", allowed, url)
+        self.assertEqual(body(saved.answer(get("http://www.ebay.com/"), self.me())), "fine")
+        self.assertIn("not on the list", body(web.Web(web.LIVE).answer(get("http://www.nick.com/"), self.me(kids=True))))
+
+    def test_my_aol(self):
+        page, me = web.Web("2001"), self.me()
+        ask = lambda query, *more: body(page.answer(get(web.START + "myaol" + query, *more), me))
+        self.assertIn("Test &lt;User&gt;", ask(""))
+        self.assertIn("No new mail", ask(""))
+        ask("?add=Nick", "Referer: http://bad.example/")
+        self.assertEqual(self.favorites.get(me.name), [])
+        self.assertIn("http://www.nick.com", ask("?add=Nick", "Referer: " + web.START + "myaol"))
+        ask("?add=%3Cscript%3E", "Referer: " + web.START + "myaol")
+        self.assertEqual(self.favorites.get(me.name), ["nick"])
+        ask("?remove=nick", "Referer: " + web.START + "myaol")
+        self.assertEqual(self.favorites.get(me.name), [])
+
+    def test_favorites_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            myaol.Favorites(Path(folder, "f.json")).change("Test User", "mtv", True)
+            self.assertEqual(myaol.Favorites(Path(folder, "f.json")).get("testuser"), ["mtv"])
+
+
+class OpenTests(unittest.TestCase):
+    def open(self, keyword, mode="2001", kids=False):
+        link = signed_on()
+        link.web, link.me.kids = web.Web(mode), kids
+        return b"".join(f.payload for f in frames(link._open(keyword)))
+
+    def test_what_a_keyword_opens(self):
+        self.assertIn(web.open_browser("http://www.nick.com"), self.open("Nick"))
+        self.assertIn(b"turned off", self.open("nick", web.OFF))
+        self.assertIn(web.open_browser(web.START + "radio"), self.open("music", web.OFF))
+        self.assertIn(b"Did you mean: nick", self.open("nickk"))
+        self.assertIn(b"Chat rooms are turned off", self.open("chat", kids=True))
+        self.assertIn(b"has no limits", self.open("Parental Controls"))
+        self.assertIn(b"set to Kids", self.open("Parental Controls", kids=True))
+
+
+class ContentTests(unittest.TestCase):
+    def test_buttons_lead_to_pages(self):
+        for name in pages.keywords():
+            _, title, text = pages.load(name, "Test User")
+            self.assertTrue(title and text, name)
+            for button in pages.re.findall(r"\{buttons:([^}]*)\}", text):
+                for k in map(sites.key, button.split(",")):
+                    self.assertIn(k, pages.keywords(), name)
+
+    def test_news_has_buttons_with_titles_and_headlines_are_shown(self):
+        page = b"".join(pages.open_page("news", "Test User"))
+        for title in map(pages.title_of, pages.stories()):
+            self.assertIn(title.encode(), page)
+            self.assertIn(title.encode(), b"".join(pages.open_page("welcome", "Test User")))
+        self.assertNotIn(b"{", b"".join(b"".join(pages.open_page(k, "Test User")) for k in pages.keywords()))
+
+    def test_limit_of_an_account(self):
+        with tempfile.TemporaryDirectory() as folder:
+            members = accounts.Accounts(Path(folder, "a.json"))
+            members.set("Small One", "secret1", new=True)
+            members.limit("smallone", True)
+            members.set("Small One", "secret2", new=False)  # a new password keeps it
+            self.assertEqual(members.load()["smallone"]["limit"], "kids")
+            members.limit("Small One", False)
+            self.assertNotIn("limit", members.load()["smallone"])
+            self.assertRaises(ValueError, members.limit, "Nobody", True)
+
+
+if __name__ == "__main__":
+    unittest.main()

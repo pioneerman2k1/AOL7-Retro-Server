@@ -15,8 +15,11 @@ relay is NOT encrypted: keep it on the same computer or a network you trust.
 """
 import argparse
 import asyncio
+import socket
 import ssl
 from pathlib import Path
+
+import p3
 
 PATIENCE = 5  # seconds for a server to answer
 
@@ -29,14 +32,61 @@ def tls_context(cert: Path) -> ssl.SSLContext:
     return context
 
 
-async def pump(reader, writer):
+class Watch:
+    """Follows what the server says, to sign AOL off if the server disappears: AOL does not notice that by itself."""
+    SIGN_OFF = b"XS\0"
+
+    def __init__(self):
+        self.buf, self.last, self.over = bytearray(), None, False
+
+    def feed(self, data: bytes):
+        self.buf += data
+        while self.buf:
+            if self.buf[0] == 0x2A:  # FLAP, US builds
+                size = 6 + int.from_bytes(self.buf[4:6], "big")
+                if len(self.buf) < max(size, 6):
+                    return
+                self.last, payload = bytes(self.buf[:6]), self.buf[6:size]
+                self.over = payload[:2] == b"XS"
+                del self.buf[:size]
+            else:
+                item = p3.decode(self.buf)
+                if item is None:
+                    return
+                if isinstance(item, p3.Frame):
+                    self.last = item
+                    self.over = self.over or item.payload[:2] == b"XS"
+
+    def goodbye(self) -> bytes:
+        if self.last is None or self.over:
+            return b""
+        if isinstance(self.last, bytes):
+            number = int.from_bytes(self.last[2:4], "big") + 1 & 0xFFFF
+            return b"\x2a\2" + number.to_bytes(2, "big") + len(self.SIGN_OFF).to_bytes(2, "big") + self.SIGN_OFF
+        return p3.encode(p3.Frame(p3.next_seq(self.last.tx), self.last.rx, p3.DATA, self.SIGN_OFF, no_crc=self.last.no_crc))
+
+
+def keep_alive(writer):
+    """Find out within about two minutes that the other computer or the network is gone."""
+    s = writer.get_extra_info("socket")
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+        if hasattr(socket, name):
+            s.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+
+
+async def pump(reader, writer, watch: Watch = None):
     try:
         while data := await reader.read(4096):
+            if watch:
+                watch.feed(data)
             writer.write(data)
             await writer.drain()
     except OSError:
         pass  # one side went away; closing below ends the other
     finally:
+        if watch and not writer.is_closing():
+            writer.write(watch.goodbye())
         writer.close()
 
 
@@ -60,8 +110,9 @@ async def start(servers: list, listen: str, listen_port: int):
             writer.close()
             return
         far_reader, far_writer = streams
+        keep_alive(far_writer)
         print("encrypted with", far_writer.get_extra_info("cipher")[1], flush=True)
-        await asyncio.gather(pump(reader, far_writer), pump(far_reader, writer))
+        await asyncio.gather(pump(reader, far_writer), pump(far_reader, writer, Watch()))
         print("disconnected", flush=True)
 
     return await asyncio.start_server(handle, listen, listen_port)

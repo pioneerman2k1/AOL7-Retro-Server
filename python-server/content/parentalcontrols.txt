@@ -1,0 +1,12 @@
+Parental Controls
+This screen name has no limits.
+
+The person who runs this server can set a screen name to Kids. It then has:
+- only the web sites under keyword: kids and keyword: learning
+- no chat rooms
+- no mail from the internet
+
+Anyone who knows a password can use that screen name, so give each child their own, and keep yours private.
+
+These limits work while signed on to AOL. They do not stop other programs on this computer.
+{buttons: help}

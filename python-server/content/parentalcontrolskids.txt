@@ -1,0 +1,7 @@
+Parental Controls
+This screen name is set to Kids.
+
+You can open the web sites under keyword: kids and keyword: learning. Chat rooms are turned off.
+
+To change this, ask the person who runs this server.
+{buttons: help}

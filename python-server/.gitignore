@@ -7,6 +7,8 @@ buddies/
 setup-tool/*.exe
 setup-tool/*.res
 mail.db*
+favorites.json
 setup-tool/libs/
 setup-tool/*.o
 setup-tool/libc98/*.o
+internet.json

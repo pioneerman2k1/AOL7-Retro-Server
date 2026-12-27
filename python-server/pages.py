@@ -1,15 +1,19 @@
 """Keyword pages, read from content/<keyword>.txt: a title line, then the text.
 
-Files are read on every request, so edits show up without a restart. {name} and
-{keywords} are filled in.
+Files are read on every request, so edits show up without a restart. {name}, {keywords} and
+{headlines} (the titles of the stories that news.txt has buttons for) are filled in. A line
+{buttons: one, two} chooses the pages that get a button.
 """
 import re
 from pathlib import Path
 
+import sites
 import windows
 
 FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
+MAX_LABEL = 10  # longer keywords get no button of their own accord
+UNLISTED = ("parentalcontrolskids",)  # shown in place of another page
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
 FORMS = {
@@ -33,17 +37,35 @@ def keywords() -> list:
 
 
 def listing() -> str:
-    """Every keyword that does something, one per line. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*keywords(), "chat"}))
+    """The keywords that are not web sites, one per line. The chat rooms have no page."""
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "chat", "keywords", "myaol", "web"}))
+
+
+def chosen(text: str) -> list:
+    """The pages named in a {buttons: ...} line."""
+    found = re.search(r"\{buttons:([^}]*)\}", text)
+    return [k for k in map(sites.key, found[1].split(",")) if k in keywords()][:MAX_BUTTONS] if found else []
+
+
+def title_of(key: str) -> str:
+    return (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")[0].strip()
+
+
+def stories() -> list:
+    return chosen((FOLDER / "news.txt").read_text(encoding="utf-8")) if "news" in keywords() else []
+
+
+def headlines() -> str:
+    return "\n".join("  " + title_of(k) for k in stories())
 
 
 def load(keyword: str, name: str):
     """Return (key, title, text) or None. Case and spaces in the keyword do not matter."""
-    key = re.sub(r"[^a-z0-9]", "", keyword.lower())
+    key = sites.key(keyword)
     if key not in keywords():
         return None
     title, _, text = (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")
-    fill = lambda s: s.strip().replace("{keywords}", listing()).replace("{name}", name)
+    fill = lambda s: s.strip().replace("{keywords}", listing()).replace("{headlines}", headlines()).replace("{name}", name)
     return key, fill(title), fill(text)
 
 
@@ -51,12 +73,17 @@ def open_page(keyword: str, name: str, response_id: bytes = b"") -> list:
     """Return the atom streams that open a page, or a 'not found' window."""
     found = load(keyword, name)
     if not found:
-        shown = keyword.strip()[:40]
+        shown, near = keyword.strip()[:40], sites.directory.load().near(keyword, keywords())
         found = ("notfound", "Keyword Not Found",
-                 f'There is no page for "{shown}" on this server.\n\nTry one of these:\n'
-                 + listing())
+                 f'There is no page for "{shown}" on this server.\n\n'
+                 + (f"Did you mean: {', '.join(near)}?\n\n" if near else "")
+                 + "Keyword: keywords shows all web sites. These work as well:\n" + listing())
     key, title, text = found
-    buttons = [(k.capitalize(), k) for k in keywords() if k != key][:MAX_BUTTONS]
+    wanted = chosen(text)
+    text = re.sub(r"\n*\{buttons:[^}]*\}", "", text)
+    news = stories()
+    buttons = ([(title_of(k), k) for k in wanted] if key == "news" else [(k.capitalize(), k) for k in wanted]
+               or [(k.capitalize(), k) for k in keywords() if k not in (key, *news) and len(k) <= MAX_LABEL][:MAX_BUTTONS])
     return [windows.close(key), windows.page(key, title, text, buttons, response_id)]
 
 
@@ -66,6 +93,6 @@ def open_form(form: str, name: str, response_id: bytes = b"") -> list:
     if keyword in keywords():
         return open_page(keyword, name, response_id)
     what = f'"{title}"' if form in FORMS else "This part of AOL"
-    buttons = [(k.capitalize(), k) for k in keywords()][:MAX_BUTTONS]
+    buttons = [(k.capitalize(), k) for k in keywords() if k not in stories() and len(k) <= MAX_LABEL][:MAX_BUTTONS]
     text = f"{what} is not available on this server."
     return [windows.close("notavailable"), windows.page("notavailable", title, text, buttons, response_id)]

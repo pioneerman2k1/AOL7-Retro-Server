@@ -12,13 +12,16 @@ import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 import zlib
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import fdo
 import names
+import sites
 import tunnel
 
 OFF, LIVE = "off", "live"         # or a year: pages as the Internet Archive saved them then
@@ -26,6 +29,8 @@ ARCHIVE = "web.archive.org"
 START = "http://start.test/"      # answered here; .test never exists on the internet
 OWN = ("absync.aol.com", "sa.payment.aol.com")  # AOL calls these by itself (address book, payments): never passed on
 OPEN = (48, 15)                   # opens AOL's browser at an address
+QUOTES = "http://finance.yahoo.com/q?d=t&s="
+QUOTE_FORM = '<form action="money"><b>Stock symbol:</b> <input name="s" size="8"> <input type="submit" value="Get Quote"></form>'
 SETTINGS = [bytes.fromhex(n) for n in ("14000080", "14000081", "14000058")]  # AOL's records for the proxy
 PORTS = (80, 8080)
 CONNECT_WAIT, READ_WAIT, TOTAL_WAIT = 8, 20, 60  # seconds
@@ -33,12 +38,14 @@ PLAIN_TIME = 600                  # before https is tried again with a site that
 MAX_REQUEST = 1 << 20
 MAX_PAGE = 4 << 20
 MAX_REDIRECTS = 6
+MAX_KEPT = 64 << 20               # bytes of saved pages kept in memory: the Internet Archive refuses those who ask too often
 WORKERS = 24                      # pages fetched at the same time, for all members together
 PASS_ON = ("accept", "accept-language", "authorization", "content-type", "cookie", "if-modified-since", "if-none-match",
            "referer", "user-agent")
 PASS_BACK = ("content-type", "content-disposition", "last-modified", "etag", "expires", "cache-control", "pragma",
              "www-authenticate")
 TEXT = re.compile(r"text/(html|css|javascript)|application/(x-)?javascript|application/xhtml")
+PARTS = re.compile(r"\.(gif|jpe?g|png|css|js|swf|class|ico)$", re.I)  # of a page; pictures often come from another address
 SAVED = re.compile(r"https?://web\.archive\.org/web/\d+id_/(.+)")
 
 
@@ -114,19 +121,23 @@ class Web:
         self.mode = mode
         self.plain = {}  # host without working https -> when to try again
         self.workers = ThreadPoolExecutor(WORKERS, "web")
+        self.kept, self.kept_size, self.lock = OrderedDict(), 0, threading.Lock()  # address -> a saved page as it was sent
 
-    def answer(self, request: bytes) -> bytes:
-        """The whole reply to one request of the browser."""
+    def answer(self, request: bytes, member=None) -> bytes:
+        """The whole reply to one request of the browser. ``member`` has ``kids`` and ``my_aol(query, own)``."""
         try:
             method, url, headers, body = parse(request)
-            if self.mode == OFF:
-                raise Problem("The web is turned off on this server.")
             if method == "CONNECT":
                 raise Problem("Type the address with http:// instead of https://. The server still uses encryption.")
-            if urlsplit(url).hostname in OWN:
+            host = urlsplit(url).hostname
+            if host in OWN:
                 return reply(404, "Not Found", {}, b"")
-            if urlsplit(url).hostname == urlsplit(START).hostname:
-                return reply(200, "OK", {"content-type": "text/html"}, start_page(self.mode))
+            if host == urlsplit(START).hostname:
+                return self._own(url, headers.get("referer", ""), member)
+            if self.mode == OFF:
+                raise Problem("Web sites are turned off on this server.")
+            if member and member.kids and not self._for_kids(url, headers.get("referer", "")):
+                raise Problem("This page is not on the list for kids. Try keyword: kids")
             if method not in ("GET", "HEAD", "POST"):
                 raise Problem("The browser asked for something this server does not support.")
             return self._fetch(method, url, headers, body)
@@ -135,13 +146,45 @@ class Web:
         except (OSError, http.client.HTTPException, ValueError):
             return error_page("The web site did not answer, or not in a way this server understands.")
 
+    def _for_kids(self, url: str, referer: str) -> bool:
+        if self.mode == LIVE:  # nobody has checked what is at these addresses today
+            return False
+        allowed = sites.directory.load().for_kids
+        return allowed(urlsplit(url).hostname) or bool(PARTS.search(urlsplit(url).path)) and allowed(urlsplit(referer).hostname or "")
+
+    def _own(self, url: str, referer: str, member) -> bytes:
+        """The pages this server makes itself."""
+        parts, found = urlsplit(url), sites.directory.load()
+        name, query = parts.path.strip("/").lower(), parse_qs(parts.query)
+        note = f"<p>{html.escape(about(self.mode))}</p>"
+        if name == "myaol" and member:
+            page = member.my_aol(query, referer.startswith(START))
+        elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
+            return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
+        elif name in found.names:
+            page = sites.channel_page(found.names[name], START, note, QUOTE_FORM if name == "money" and self.mode != OFF else "")
+        elif name == "keywords":
+            page = sites.keywords_page(START, note)
+        else:
+            page = start_page(self.mode)
+        return reply(200, "OK", {"content-type": "text/html", "cache-control": "no-cache", "expires": "0"}, page)
+
     def _fetch(self, method, url, headers, body) -> bytes:
         deadline = time.monotonic() + TOTAL_WAIT
         if self.mode != LIVE:
             if method == "POST":
                 raise Problem("Forms do not work on saved pages.")
             headers = {k: v for k, v in headers.items() if k in ("accept", "user-agent")}
-            return self._saved(method, url, headers, deadline)
+            if method != "GET":
+                return self._saved(method, url, headers, deadline)
+            with self.lock:
+                if url in self.kept:
+                    self.kept.move_to_end(url)
+                    return self.kept[url]
+            answer = self._saved(method, url, headers, deadline)
+            if answer.startswith((b"HTTP/1.0 200", b"HTTP/1.0 302")):
+                self._keep(url, answer)
+            return answer
         status, reason, got, data = self._load(method, url, headers, body, deadline)
         if where := got.get("location"):
             where = urljoin(url, where)
@@ -156,6 +199,13 @@ class Web:
             if got.get("location"):
                 got["location"] = plain_url(where)
         return finish(status, reason, got, data)
+
+    def _keep(self, url: str, answer: bytes):
+        with self.lock:
+            self.kept_size += len(answer) - len(self.kept.pop(url, b""))
+            self.kept[url] = answer
+            while self.kept_size > MAX_KEPT:
+                self.kept_size -= len(self.kept.popitem(last=False)[1])
 
     def _no_https(self, host):
         if len(self.plain) > 10000:
@@ -202,6 +252,8 @@ class Web:
             if not got.get("location"):
                 if status == 404:
                     raise Problem(f"The Internet Archive has no copy of this page from around {self.mode}.")
+                if status in (429, 503):
+                    raise Problem("The Internet Archive is busy. Wait a few minutes and try again.")
                 got = {k: v for k, v in got.items() if k == "content-type"}
                 return finish(status, reason, got, data)
             where = urljoin(where, got["location"])
@@ -310,22 +362,29 @@ def error_page(text: str) -> bytes:
                  page.encode("ascii", "xmlcharrefreplace"))
 
 
+def about(mode: str) -> str:
+    if mode == OFF:
+        return "Web sites are turned off on this server, so these links do not open yet."
+    if mode == LIVE:
+        return "These links open today's web. Some addresses have new owners since 2001, and many pages are too modern for this browser."
+    return f"These sites open as the Internet Archive saved them around {mode}. Some pages and pictures are missing."
+
+
 def start_page(mode: str) -> bytes:
-    about = ("Pages come from today's web. Many are too modern for this browser; these two are made for old ones:"
-             if mode == LIVE else f"Pages come from the Internet Archive, as they were around {html.escape(mode)}. Try:")
-    links = (("frogfind.com", "search"), ("68k.news", "news")) if mode == LIVE else (
+    links = (("frogfind.com", "search, made for old browsers"), ("68k.news", "news, made for old browsers")) if mode == LIVE else (
         ("www.aol.com", ""), ("www.yahoo.com", ""), ("www.google.com", ""))
-    items = "".join(f'<li><a href="http://{site}/">{site}</a> {what}</li>' for site, what in links)
-    return (f"<html><head><title>The Web</title></head><body><h2>The Web</h2><p>Type an address at the top of the AOL window."
-            f"</p><p>{about}</p><ul>{items}</ul></body></html>").encode("ascii", "xmlcharrefreplace")
+    items = "" if mode == OFF else "<ul>" + "".join(f"<li>{sites.link(f'http://{site}/', site)} {what}</li>" for site, what in links) + "</ul>"
+    channels = " | ".join(sites.link(START + c.key, c.title) for c in sites.directory.load().channels)
+    return sites.page("The Web", f"<p>Type an address at the top of the AOL window, or choose a channel.</p><p>{channels}</p>"
+                                 f"<p>{html.escape(about(mode))}</p>{items}")
 
 
 class Visit:
     """One connection of the browser: a request and its reply. ``send`` may be called from any thread
     and gets the reply, then None."""
 
-    def __init__(self, web: Web, send):
-        self.web, self.send, self.request, self.asked = web, send, b"", False
+    def __init__(self, web: Web, send, member=None):
+        self.web, self.send, self.member, self.request, self.asked = web, send, member, b"", False
 
     def feed(self, data: bytes):
         if self.asked:
@@ -342,7 +401,7 @@ class Visit:
     def _work(self):
         if self.send:
             try:
-                answer = self.web.answer(self.request)
+                answer = self.web.answer(self.request, self.member)
             except Exception:  # whatever a web site sends, the browser gets an answer
                 answer = error_page("This page could not be read.")
             if send := self.send:

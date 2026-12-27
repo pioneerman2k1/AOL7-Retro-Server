@@ -9,11 +9,20 @@
  * direction is a row of records: kind (1 byte), size (4), data. Kind 0 is AOL's own traffic.
  *   to the server:    P my public key    Q names, ended by zeros    M head, count, (name[32], box)..., text
  *                     X why the mail that follows cannot be sent
+ *                     O subject, 0, file name, 0, text: in place of M, a mail to the internet. Not locked, and only
+ *                       if every address that was typed has an @: a server cannot cause this
+ *                     A the locked name of its file, before M       F more bytes of the file, locked       G its tag
  *                     I cookie[8], name[32], head, box, text: the instant message that follows
  *                     Y cookie[8], why the instant message that follows cannot be sent
- *   from the server:  N my screen name   K for each name asked: 0 nobody, 1 no key, 2 and the key
+ *   from the server:  H nothing: a sign of life every 30 seconds
+ *                     N my screen name   K for each name asked: 0 nobody, 1 no key, 2 and the key
  *                     S number[4], head, box                        B number[4], sender's public key, text
+ *                     A number[4], the locked name of its file      F number[4], tag: the file that follows
  *                     I cookie[8], sender's name[32] and public key, head, box, text
+ * Files (files.py): AOL sends them in numbered requests. Their contents are taken out, locked and sent
+ * beside them. On the way to AOL the locked bytes are the contents of the blocks, and are replaced by
+ * the real ones, with the escapes AOL needs.
+ *
  * How instant messages are found in AOL's traffic: im98.c.
  *
  * The folder "mailkeys" in AOL's folder holds, for each member who signs on here:
@@ -36,6 +45,9 @@
 #define MAX_RECORD (MAX_TEXT + 256 * 1024)
 #define MAX_PEOPLE 51 /* 50 and the sender */
 #define MAX_KNOWN 500
+#ifndef SILENCE /* the tests do not wait that long */
+#define SILENCE 100 /* seconds without a word from the server */
+#endif
 #define NAME_ROOM 32
 #define PADDING 256   /* hides the exact length of a text */
 #define ANSWER_WAIT 20
@@ -45,9 +57,9 @@
 /* AOL's atoms: protocol << 8 | number (see mail.py) */
 enum { STREAM = 0x0001, STREAM_END = 0x0002, STREAM_WAIT = 0x0011, LARGE = 0x0004, LARGE_PART = 0x0005, LARGE_END = 0x0006, TYPE = 0x0016,
        ROW_TEXT = 0x0922, START = 0x1100, END = 0x1102, ATTACHED = 0x1107, ADDRESS = 0x1109, SUBJECT = 0x110A, BODY = 0x110B,
-       SENDER = 0x110F, KIND = 0x1113 };
+       SENDER = 0x110F, KIND = 0x1113, FILE_NAME = 0x1115, RECEIPT = 0x111A, ABOUT = 0x000E };
 
-struct opened { struct opened *next; DWORD number; BOOL ok; BYTE key[32], head[HEAD_SIZE]; char subject[SUBJECT_ROOM + 1]; };
+struct opened { struct opened *next; DWORD number; BOOL ok; BYTE key[32], head[HEAD_SIZE]; char subject[SUBJECT_ROOM + 1], file[FILE_NAME_ROOM]; };
 struct known { char name[NAME_ROOM]; BYTE digest[32]; };
 
 struct mail {
@@ -65,10 +77,23 @@ struct mail {
     /* the mail being written */
     char people[MAX_PEOPLE][NAME_ROOM];
     int count;
+    BOOL outside;         /* it goes to addresses on the internet */
     char subject[SUBJECT_ROOM + 1];
     ptls_buffer_t text, large;
     int large_kind, large_packed, packed;
     const char *problem;
+    BOOL has_file;
+    char file_name[FILE_NAME_ROOM];
+    /* the file that goes with it */
+    BOOL sending, escaped, readable;
+    struct file_lock out_lock;
+    BYTE held[2]; /* the last two bytes, which a repeat may change */
+    size_t held_count;
+    /* the file AOL is taking */
+    DWORD wanted;
+    BOOL taking;
+    struct file_lock in_lock;
+    BYTE in_tag[FILE_TAG_SIZE];
     /* the server's answer about keys */
     ptls_buffer_t answer;
     BOOL answered;
@@ -77,10 +102,14 @@ struct mail {
     BYTE *body;
     size_t body_size;
     DWORD body_number;
-    BOOL body_ok, noted;
+    BOOL body_ok, noted, locked_subject;
     BYTE body_sender[32];
     char sender[NAME_ROOM];
     struct talk *talk;
+    /* the server's last frame, to sign AOL off if the server disappears */
+    BYTE last[8];
+    BOOL over, beats;
+    DWORD heard;
 };
 
 static BOOL add(ptls_buffer_t *b, const void *data, size_t size) { return !ptls_buffer__do_pushv(b, data, size); }
@@ -267,7 +296,18 @@ static void new_draft(struct mail *m) {
     empty(&m->text);
     empty(&m->large);
     m->count = m->large_kind = m->packed = 0;
+    m->has_file = m->outside = FALSE;
+    memset(m->file_name, 0, sizeof m->file_name);
     m->problem = NULL;
+}
+
+/* Only a name, whatever folder came with it. */
+static void clean_name(char to[FILE_NAME_ROOM], const BYTE *data, size_t size) {
+    size_t i, n = 0;
+    memset(to, 0, FILE_NAME_ROOM);
+    for (i = 0; i < size && data[i]; i++) if (data[i] == '\\' || data[i] == '/' || data[i] == ':') data += i + 1, size -= i + 1, i = (size_t)-1;
+    for (; n < size && data[n] && n < 100; n++) to[n] = data[n] < ' ' || data[n] == 127 || strchr("\"*<>?|", data[n]) ? '_' : data[n];
+    if (!n) lstrcpy(to, "file");
 }
 
 /* One finished atom of the mail. Only what the server must know goes to "out". */
@@ -278,14 +318,29 @@ static void draft_atom(struct mail *m, ptls_buffer_t *out, int kind, const BYTE 
     int k;
     switch (kind) {
     case ADDRESS:
+        if (memchr(data, '@', size)) {
+            m->outside = TRUE;
+            put_atom(out, kind, data, size);
+            break;
+        }
         fold(name, data, size);
         for (k = 0; k < m->count && lstrcmp(m->people[k], name); k++) {}
         if (!*name) break;
         if (k == MAX_PEOPLE - 1) m->problem = "A message can go to at most 50 people.";
         else if (k == m->count) lstrcpy(m->people[m->count++], name);
         /* fall through */
-    case STREAM: case STREAM_WAIT: case STREAM_END: case START: case KIND: case END: case ATTACHED:
-        put_atom(out, kind, kind == ATTACHED ? NULL : data, kind == ATTACHED ? 0 : size);
+    case STREAM: case STREAM_WAIT: case STREAM_END: case START: case KIND: case END:
+        put_atom(out, kind, data, size);
+        break;
+    case RECEIPT:
+        put_atom(out, kind, "\1", 1);
+        break;
+    case ATTACHED:
+        m->has_file = TRUE;
+        put_atom(out, kind, NULL, 0);
+        break;
+    case FILE_NAME:
+        clean_name(m->file_name, data, size);
         break;
     case SUBJECT: /* one space between words, as the server does it */
         memset(m->subject, 0, sizeof m->subject);
@@ -359,13 +414,23 @@ static BOOL trust(struct mail *m, const char *name, const BYTE key[PUBLIC_SIZE])
 static BOOL finish_draft(struct mail *m) {
     static char reason[200];
     const BYTE *p, *end, *keys[MAX_PEOPLE];
-    BYTE message_key[32], head[HEAD_SIZE], box[BOX_SIZE], count;
+    BYTE message_key[32], head[HEAD_SIZE], box[BOX_SIZE], name[FILE_NAME_ROOM + TAG_SIZE], count;
     BYTE *locked = NULL;
     ptls_buffer_t out;
     size_t size;
     int i;
     BOOL ok;
     ptls_buffer_init(&out, "", 0);
+    m->sending = FALSE;
+    if (!m->problem && m->outside && m->count) m->problem = "Not sent. Mail to the internet cannot be encrypted. Send it separately from mail to members.";
+    if (!m->problem && m->outside) {
+        if (m->has_file && !*m->file_name) lstrcpy(m->file_name, "file");
+        ok = add(&out, m->subject, lstrlen(m->subject) + 1) && add(&out, m->file_name, lstrlen(m->file_name) + 1)
+             && add(&out, m->text.base, m->text.off) && record(m, 'O', out.base, out.off);
+        m->sending = m->readable = m->has_file, m->escaped = FALSE, m->held_count = 0;
+        ptls_buffer_dispose(&out);
+        return ok;
+    }
     if (!m->problem && !m->has_key) m->problem = "Not sent. Your mail key could not be read or saved, so the message could not be encrypted.";
     if (!m->problem && !m->count) m->problem = "Enter the screen name of someone to send this to.";
     if (!m->problem) {
@@ -406,11 +471,18 @@ static BOOL finish_draft(struct mail *m) {
                 if (!ok) m->problem = "Not sent. The message could not be encrypted.";
             }
             if (ok && !add(&out, locked, size + TAG_SIZE)) m->problem = "There is not enough memory for this message.";
+            if (m->has_file && !m->problem) {
+                if (!*m->file_name) lstrcpy(m->file_name, "file");
+                file_name_lock(message_key, m->file_name, name);
+                file_start(&m->out_lock, message_key);
+                m->sending = TRUE, m->readable = FALSE, m->escaped = FALSE, m->held_count = 0;
+            }
             ptls_clear_memory(message_key, 32);
             free(locked);
         }
     }
-    ok = m->problem ? record(m, 'X', (const BYTE *)m->problem, lstrlen(m->problem)) : record(m, 'M', out.base, out.off);
+    ok = m->problem ? record(m, 'X', (const BYTE *)m->problem, lstrlen(m->problem))
+                    : (!m->sending || record(m, 'A', name, sizeof name)) && record(m, 'M', out.base, out.off);
     ptls_buffer_dispose(&out);
     return ok;
 }
@@ -423,7 +495,7 @@ static BOOL draft(struct mail *m, const BYTE *p, const BYTE *end, ptls_buffer_t 
     BOOL finished = FALSE, ok = TRUE;
     while (p < end) {
         if (!next_atom(&p, end, &kind, &data, &size)) {
-            m->problem = "This message could not be read. Files cannot be attached on this server.";
+            m->problem = "This message could not be read.";
             break;
         }
         if (kind == TYPE) m->packed = size && data[0] == 0x44;
@@ -454,6 +526,95 @@ static BOOL draft(struct mail *m, const BYTE *p, const BYTE *end, ptls_buffer_t 
         new_draft(m);
     }
     return ok;
+}
+
+static struct opened *find_opened(struct mail *m, DWORD number);
+
+/* ---- files ---- */
+
+static BOOL send_file(struct mail *m, BYTE *data, size_t size) {
+    if (!size) return TRUE;
+    if (!m->readable) file_lock(&m->out_lock, data, size);
+    return record(m, 'F', data, size);
+}
+
+/* A numbered request with a part of the file AOL sends: "out" gets it without the contents, which go to the server locked. */
+static BOOL file_leaving(struct mail *m, const BYTE *p, size_t size, ptls_buffer_t *out) {
+    static BYTE plain[8192 + 300];
+    BYTE tag[FILE_TAG_SIZE];
+    const BYTE *end = p + size, *piece;
+    size_t n, i;
+    BOOL last = FALSE, ok = TRUE;
+    if (!add(out, p, size < 4 ? size : 4)) return FALSE;
+    if (!m->sending || size < 4) return TRUE; /* nobody asked for a file: say nothing */
+    memcpy(plain, m->held, n = m->held_count);
+    for (p += 4; ok && !last && end - p >= 2 && p[1] >= 2 && p[1] <= end - p; p = piece) {
+        last = p[0] == 2;
+        piece = p + p[1];
+        for (p += 2; ok && p < piece; p++) {
+            if (*p == 0x5D) m->escaped = TRUE;
+            else if (*p != 0x5B) plain[n++] = m->escaped ? *p ^ 0x55 : *p, m->escaped = FALSE;
+            else if (n >= 2) { /* repeats: value, count */
+                i = plain[n - 1];
+                memset(plain + n - 1, plain[n - 2], i);
+                n += i - 1;
+            }
+            if (n >= 8192) {
+                ok = send_file(m, plain, n - 2);
+                memmove(plain, plain + n - 2, 2);
+                n = 2;
+            }
+        }
+    }
+    i = last || n < 2 ? (last ? n : 0) : n - 2;
+    ok = ok && send_file(m, plain, i);
+    memcpy(m->held, plain + i, m->held_count = n - i);
+    if (ok && last) {
+        if (!m->readable) {
+            file_end(&m->out_lock, tag);
+            ok = record(m, 'G', tag, sizeof tag);
+        }
+        m->sending = FALSE;
+        ok = ok && add(out, "\2\2", 2);
+    }
+    ptls_clear_memory(plain, sizeof plain);
+    return ok;
+}
+
+/* The server is about to send the file of a locked message. */
+static BOOL got_file(struct mail *m, const BYTE *data, size_t size) {
+    struct opened *o;
+    m->taking = FALSE;
+    if (size != 4 + FILE_TAG_SIZE) return FALSE;
+    if (!(o = find_opened(m, u32(data))) || !o->ok || o->number != m->wanted) return TRUE;
+    file_start(&m->in_lock, o->key);
+    memcpy(m->in_tag, data + 4, FILE_TAG_SIZE);
+    m->taking = TRUE;
+    return TRUE;
+}
+
+/* A block of it, on its way to AOL. FALSE if the file is not the one that was sent. */
+static BOOL file_arriving(struct mail *m, BYTE *data, size_t size, BOOL last, ptls_buffer_t *out) {
+    static BYTE packed[2 * 2048];
+    BYTE tag[FILE_TAG_SIZE];
+    size_t i, n = 0;
+    BOOL ok;
+    if (size > sizeof packed / 2) return FALSE;
+    file_open(&m->in_lock, data, size);
+    for (i = 0; i < size; i++) {
+        BYTE b = data[i];
+        BOOL change = b == 0x0D || b == 0x5B || b == 0x5D || b == 0x8D; /* and no others: files.py */
+        if (change) packed[n++] = 0x5D;
+        packed[n++] = change ? b ^ 0x55 : b;
+    }
+    ok = add(out, packed, n);
+    ptls_clear_memory(packed, sizeof packed);
+    if (!last || !ok) return ok;
+    file_end(&m->in_lock, tag);
+    m->taking = FALSE;
+    if (!memcmp(tag, m->in_tag, sizeof tag)) return TRUE;
+    ask("The file was changed on its way and is not safe to open. Delete what was downloaded.", MB_ICONEXCLAMATION);
+    return FALSE;
 }
 
 /* ---- instant messages ---- */
@@ -555,6 +716,15 @@ static BOOL got_head(struct mail *m, const BYTE *data, size_t size) {
     return TRUE;
 }
 
+static BOOL got_file_name(struct mail *m, const BYTE *data, size_t size) {
+    struct opened *o;
+    char name[FILE_NAME_ROOM];
+    if (size != 4 + FILE_NAME_ROOM + TAG_SIZE) return FALSE;
+    if (!(o = find_opened(m, u32(data))) || !o->ok || !file_name_open(o->key, data + 4, name)) return TRUE;
+    clean_name(o->file, (const BYTE *)name, FILE_NAME_ROOM);
+    return TRUE;
+}
+
 static BOOL got_body(struct mail *m, const BYTE *data, size_t size) {
     struct opened *o;
     if (size < 4 + PUBLIC_SIZE + TAG_SIZE) return FALSE;
@@ -595,7 +765,8 @@ static void show(struct mail *m, const BYTE *p, const BYTE *end, ptls_buffer_t *
     int kind;
     while (next_atom(&p, end, &kind, &data, &size)) {
         BOOL marked = size >= MARK_SIZE && !memcmp(data, MARK, 8);
-        if (kind == START) m->noted = FALSE;
+        if (kind == START) m->noted = m->locked_subject = FALSE;
+        if (kind == SUBJECT) m->locked_subject = marked;
         if (kind == SENDER) fold(m->sender, data, size);
         if (marked && (kind == ROW_TEXT || kind == SUBJECT)) {
             o = find_opened(m, u32(data + 8));
@@ -604,6 +775,10 @@ static void show(struct mail *m, const BYTE *p, const BYTE *end, ptls_buffer_t *
             memcpy(line, o ? o->subject : "", at);
             line[at] = 0;
             put_atom(out, kind, line, at + 1);
+        } else if (kind == FILE_NAME && (marked || m->locked_subject)) {
+            o = marked ? find_opened(m, u32(data + 8)) : NULL;
+            data = (const BYTE *)(o && *o->file ? o->file : "(cannot be opened)");
+            put_atom(out, kind, data, strlen((const char *)data) + 1);
         } else if (marked && kind == BODY) {
             at = u32(data + 12);
             if (m->body && m->body_ok && u32(data + 8) == m->body_number && at <= m->body_size && size <= m->body_size - at) {
@@ -678,10 +853,19 @@ static BOOL reframe(const BYTE *old, const ptls_buffer_t *data, ptls_buffer_t *o
     return add(out, "\r", 1);
 }
 
+/* Which message a request is about. */
+static DWORD number_in(const BYTE *p, const BYTE *end) {
+    const BYTE *data;
+    size_t size;
+    int kind;
+    while (next_atom(&p, end, &kind, &data, &size)) if (kind == ABOUT && size == 4) return u32(data);
+    return 0;
+}
+
 BOOL mail_from_aol(struct mail *m, const BYTE *data, size_t size) {
     ptls_buffer_t out, changed;
     size_t whole, at, length;
-    BOOL ok;
+    BOOL ok, file;
     if (!add(&m->from_aol, data, size)) return FALSE;
     ptls_buffer_init(&out, "", 0);
     for (ok = TRUE; ok && m->from_aol.off && (whole = frame(&m->from_aol, &at, &length)); drop(&m->from_aol, whole)) {
@@ -689,15 +873,21 @@ BOOL mail_from_aol(struct mail *m, const BYTE *data, size_t size) {
         if (at && length >= 2 && p[at] == 'y' && p[at + 1] == 'c') { /* AOL's inner network, with its instant messages */
             ok = talk_packets(m->talk, p + at + 2, length - 2, TRUE);
             recheck(p);
-        }
-        if (!at || length < 4 || p[at] != 'm' || p[at + 1] != 'N') {
+        } else if (at && length > 21 && p[at] == 'z' && p[at + 1] == 'F') { /* about its file: leave only the size */
+            memset(p + at + 21, 0, length - 21);
+            recheck(p);
+        } else if (at && length > 4 && p[at] == 'e' && p[at + 1] == 'D') m->wanted = number_in(p + at + 4, p + at + length);
+        file = at && length >= 2 && p[at] == 'u' && p[at + 1] == 'Q';
+        if (!file && (!at || length < 4 || p[at] != 'm' || p[at + 1] != 'N')) {
             ok = ok && add(&out, p, whole);
             continue;
         }
-        if (out.off) ok = record(m, '0', out.base, out.off); /* what was said before the mail */
+        if (out.off) ok = record(m, '0', out.base, out.off); /* what was said before this */
         empty(&out);
         ptls_buffer_init(&changed, "", 0);
-        ok = ok && add(&changed, p + at, 4) && draft(m, p + at + 4, p + at + length, &changed) && reframe(p, &changed, &out);
+        ok = ok && add(&changed, p + at, file ? 2 : 4)
+             && (file ? file_leaving(m, p + at + 2, length - 2, &changed) : draft(m, p + at + 4, p + at + length, &changed))
+             && reframe(p, &changed, &out);
         ptls_buffer_dispose(&changed);
     }
     if (ok && out.off) ok = record(m, '0', out.base, out.off);
@@ -707,15 +897,37 @@ BOOL mail_from_aol(struct mail *m, const BYTE *data, size_t size) {
 
 static BOOL to_aol(struct mail *m, const BYTE *data, size_t size) {
     ptls_buffer_t out, changed;
+    struct opened *o;
     size_t whole, at, length, skip;
     BOOL ok;
     if (!add(&m->from_server, data, size)) return FALSE;
     ptls_buffer_init(&out, "", 0);
     for (ok = TRUE; ok && m->from_server.off && (whole = frame(&m->from_server, &at, &length)); drop(&m->from_server, whole)) {
         BYTE *p = m->from_server.base;
+        if (whole >= 6) memcpy(m->last, p, whole < 8 ? whole : 8);
+        if (at && length >= 2) m->over = p[at] == 'X' && p[at + 1] == 'S';
         if (at && length >= 2 && p[at] == 'y' && p[at + 1] == 'c') {
             talk_packets(m->talk, p + at + 2, length - 2, FALSE);
             recheck(p);
+        }
+        if (at && length >= 3 && p[at] == 't' && p[at + 1] == 'f' && !(p[at + 2] & 0x80) && (o = find_opened(m, m->wanted)) && o->ok) {
+            /* The file of a locked message comes locked, or not at all. */
+            if (!m->taking || length < 21) {
+                ok = FALSE;
+                break;
+            }
+            ptls_buffer_init(&changed, "", 0);
+            p[at + 10] = (BYTE)lstrlen(o->file);
+            ok = add(&changed, p + at, 21) && add(&changed, o->file, lstrlen(o->file) + 1) && add(&changed, "", 1) && reframe(p, &changed, &out);
+            ptls_buffer_dispose(&changed);
+            continue;
+        }
+        if (at && length >= 2 && p[at] == 'F' && p[at + 1] >= '7' && p[at + 1] <= '9' && m->taking) {
+            ptls_buffer_init(&changed, "", 0);
+            ok = add(&changed, p + at, 2) && file_arriving(m, p + at + 2, length - 2, p[at + 1] == '9', &changed) && reframe(p, &changed, &out);
+            ptls_buffer_dispose(&changed);
+            if (!ok) break;
+            continue;
         }
         if (!at || length < 6 || p[at] != 'a' || (p[at + 1] != 'T' && p[at + 1] != 't')) {
             ok = add(&out, p, whole);
@@ -737,6 +949,7 @@ BOOL mail_from_server(void *mail, const BYTE *data, size_t size) {
     struct mail *m = mail;
     size_t length;
     BOOL ok = TRUE;
+    m->heard = GetTickCount();
     if (!add(&m->records, data, size)) return FALSE;
     while (ok && m->records.off >= 5) {
         const BYTE *p = m->records.base;
@@ -744,9 +957,12 @@ BOOL mail_from_server(void *mail, const BYTE *data, size_t size) {
         if (m->records.off < 5 + length) break;
         switch (p[0]) {
         case 0: ok = to_aol(m, p + 5, length); break;
+        case 'H': m->beats = TRUE; break;
         case 'N': ok = signed_on(m, p + 5, length); break;
         case 'S': ok = got_head(m, p + 5, length); break;
         case 'B': ok = got_body(m, p + 5, length); break;
+        case 'A': ok = got_file_name(m, p + 5, length); break;
+        case 'F': ok = got_file(m, p + 5, length); break;
         case 'I': ok = got_im(m, p + 5, length); break;
         case 'K':
             empty(&m->answer);
@@ -754,6 +970,30 @@ BOOL mail_from_server(void *mail, const BYTE *data, size_t size) {
         }
         drop(&m->records, 5 + length);
     }
+    return ok;
+}
+
+BOOL mail_silent(struct mail *m) { return m->beats && GetTickCount() - m->heard > SILENCE * 1000; }
+
+BOOL mail_lost(struct mail *m) {
+    static const BYTE OFF[] = "XS"; /* and a zero */
+    ptls_buffer_t data, out;
+    BYTE *p = m->last;
+    BOOL ok;
+    if (m->over || !*p || !*m->name) return FALSE;
+    if (p[0] == 0x2A) {
+        p[1] = 2;
+        if (!++p[3]) p[2]++;
+    } else {
+        p[5] = p[5] >= 0x7F ? 0x10 : p[5] + 1;
+        p[7] = 0x20;
+    }
+    m->over = TRUE;
+    ptls_buffer_init(&data, "", 0);
+    ptls_buffer_init(&out, "", 0);
+    ok = add(&data, OFF, sizeof OFF) && reframe(p, &data, &out) && m->send(m->owner, out.base, out.off);
+    ptls_buffer_dispose(&data);
+    ptls_buffer_dispose(&out);
     return ok;
 }
 

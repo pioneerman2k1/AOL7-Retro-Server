@@ -3,6 +3,8 @@
     python accounts.py add NAME        create an account (asks for a password)
     python accounts.py password NAME   change a password
     python accounts.py remove NAME
+    python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms, no mail from the internet
+    python accounts.py limit NAME none  remove the limit
     python accounts.py list
 
 Changes take effect at the next sign-on; the server does not need a restart. Only
@@ -22,7 +24,7 @@ from pathlib import Path
 
 FILE = Path(__file__).with_name("accounts.json")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9 ]{2,15}")
-RESERVED = {"newuser", "guest", "existingmember"}  # names AOL itself sends
+RESERVED = {"newuser", "guest", "existingmember", "aol"}  # names AOL itself sends, and the one that signs return receipts
 MIN_PASSWORD, MAX_PASSWORD = 6, 16  # the password box in AOL holds 16
 MAX_FAILURES, WINDOW = 10, 15 * 60  # per screen name; WINDOW in seconds
 
@@ -65,7 +67,16 @@ class Accounts:
             raise ValueError(f"a password is {MIN_PASSWORD} to {MAX_PASSWORD} plain characters, no space at either end")
         salt = secrets.token_bytes(16)
         shown = name if new else data[key(name)]["name"]
-        data[key(name)] = {"name": shown, "salt": salt.hex(), "hash": _hash(password, salt)}
+        data[key(name)] = {**data.get(key(name), {}), "name": shown, "salt": salt.hex(), "hash": _hash(password, salt)}
+        self._save(data)
+
+    def limit(self, name: str, kids: bool):
+        data = self.load()
+        if key(name) not in data:
+            raise ValueError(f"there is no account named {name}")
+        data[key(name)].pop("limit", None)
+        if kids:
+            data[key(name)]["limit"] = "kids"
         self._save(data)
 
     def remove(self, name: str):
@@ -100,19 +111,24 @@ class Accounts:
 
 def main():
     parser = argparse.ArgumentParser(description="Manage screen names.")
-    parser.add_argument("action", choices=["add", "password", "remove", "list"])
+    parser.add_argument("action", choices=["add", "password", "remove", "limit", "list"])
     parser.add_argument("name", nargs="?")
+    parser.add_argument("limit", nargs="?", choices=["kids", "none"])
     parser.add_argument("--file", type=Path, default=FILE)
     args = parser.parse_args()
     accounts = Accounts(args.file)
     if args.action == "list":
-        print("\n".join(a["name"] for a in accounts.load().values()) or "no accounts yet")
+        print("\n".join(a["name"] + (" (kids)" if a.get("limit") else "") for a in accounts.load().values()) or "no accounts yet")
         return
     if not args.name:
         parser.error("give a screen name")
     try:
         if args.action == "remove":
             accounts.remove(args.name)
+        elif args.action == "limit":
+            if not args.limit:
+                raise ValueError("say kids or none")
+            accounts.limit(args.name, args.limit == "kids")
         else:
             password = getpass.getpass("Password: ")
             if password != getpass.getpass("Again: "):

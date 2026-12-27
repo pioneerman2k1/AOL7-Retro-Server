@@ -1,5 +1,8 @@
 Help
 Press Ctrl+K, type a keyword, and press Enter.
 
-Keywords on this server:
+Keyword: keywords shows every web site and channel, such as nick, kids, games, radio, shopping and quotes.
+
+Other keywords on this server:
 {keywords}
+{buttons: news, about, parentalcontrols}
