@@ -39,6 +39,7 @@ MAX_REQUEST = 1 << 20
 MAX_PAGE = 4 << 20
 MAX_REDIRECTS = 6
 MAX_KEPT = 64 << 20               # bytes of saved pages kept in memory: the Internet Archive refuses those who ask too often
+MAX_DATES = 10000
 WORKERS = 24                      # pages fetched at the same time, for all members together
 PASS_ON = ("accept", "accept-language", "authorization", "content-type", "cookie", "if-modified-since", "if-none-match",
            "referer", "user-agent")
@@ -46,7 +47,7 @@ PASS_BACK = ("content-type", "content-disposition", "last-modified", "etag", "ex
              "www-authenticate")
 TEXT = re.compile(r"text/(html|css|javascript)|application/(x-)?javascript|application/xhtml")
 PARTS = re.compile(r"\.(gif|jpe?g|png|css|js|swf|class|ico)$", re.I)  # of a page; pictures often come from another address
-SAVED = re.compile(r"https?://web\.archive\.org/web/\d+id_/(.+)")
+SAVED = re.compile(r"https?://web\.archive\.org/web/(\d+)id_/(.+)")
 
 
 def mode(text: str) -> str:
@@ -122,6 +123,7 @@ class Web:
         self.plain = {}  # host without working https -> when to try again
         self.workers = ThreadPoolExecutor(WORKERS, "web")
         self.kept, self.kept_size, self.lock = OrderedDict(), 0, threading.Lock()  # address -> a saved page as it was sent
+        self.dates = OrderedDict()  # address -> date of the saved copy that another page forwarded to
 
     def answer(self, request: bytes, member=None) -> bytes:
         """The whole reply to one request of the browser. ``member`` has ``kids`` and ``my_aol(query, own)``."""
@@ -175,6 +177,7 @@ class Web:
             if method == "POST":
                 raise Problem("Forms do not work on saved pages.")
             headers = {k: v for k, v in headers.items() if k in ("accept", "user-agent")}
+            url = plain_form(url)
             if method != "GET":
                 return self._saved(method, url, headers, deadline)
             with self.lock:
@@ -206,6 +209,17 @@ class Web:
             self.kept[url] = answer
             while self.kept_size > MAX_KEPT:
                 self.kept_size -= len(self.kept.popitem(last=False)[1])
+
+    def _remember(self, url, date):
+        """The browser asks for this next: give it the copy of that date. Another one may forward back, in circles."""
+        url = plain_form(url)
+        with self.lock:
+            self.dates[url] = date
+            self.dates.move_to_end(url)
+            if len(self.dates) > MAX_DATES:
+                self.dates.popitem(last=False)
+            if self.kept.get(url, b"").startswith(b"HTTP/1.0 302"):
+                self.kept_size -= len(self.kept.pop(url))
 
     def _no_https(self, host):
         if len(self.plain) > 10000:
@@ -246,7 +260,9 @@ class Web:
 
     def _saved(self, method, url, headers, deadline) -> bytes:
         """The page as the Internet Archive has it from around the chosen year."""
-        where = f"http://{ARCHIVE}/web/{self.mode}0701id_/{url}"
+        with self.lock:
+            date = self.dates.get(url, self.mode + "0701")
+        where = f"http://{ARCHIVE}/web/{date}id_/{url}"
         for _ in range(MAX_REDIRECTS):
             status, reason, got, data = self._load(method, where, headers, b"", deadline)
             if not got.get("location"):
@@ -259,8 +275,9 @@ class Web:
             where = urljoin(where, got["location"])
             if not (found := SAVED.match(where)):
                 break
-            if not same(no_www(found[1]), no_www(url)):  # some pages reload themselves forever at the shorter name
-                return finish(302, "Found", {"location": plain_url(found[1])}, b"")
+            if not same(no_www(found[2]), no_www(url)):  # some pages reload themselves forever at the shorter name
+                self._remember(found[2], found[1])
+                return finish(302, "Found", {"location": plain_url(found[2])}, b"")
         raise Problem("The saved copy of this page cannot be found.")
 
 
@@ -296,6 +313,12 @@ def whole(request: bytes) -> bool:
 
 def plain_url(url: str) -> str:
     return re.sub(r"(?i)^https:", "http:", url)
+
+
+def plain_form(url: str) -> str:
+    """As the browser asks for it: http, without the usual port or the place in the page."""
+    parts = urlsplit(plain_url(url))
+    return parts._replace(netloc=re.sub(r":(80|443)?$", "", parts.netloc), path=parts.path or "/", fragment="").geturl()
 
 
 def no_www(url: str) -> str:

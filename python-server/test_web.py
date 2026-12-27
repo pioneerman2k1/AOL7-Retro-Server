@@ -1,4 +1,5 @@
 import http.server
+import re
 import threading
 import unittest
 from unittest import mock
@@ -130,6 +131,22 @@ class FetchTests(unittest.TestCase):
             302, {"Location": "http://web.archive.org/web/20010702id_/http://site.example/"}, b""
         self.site.pages["/web/20010702id_/http://site.example/"] = 200, {"Content-Type": "text/html"}, b"2001!"
         self.assertTrue(self.web.answer(get("http://www.site.example/")).endswith(b"2001!"))
+
+    def test_saved_pages_that_forward_to_each_other(self):
+        """The archive's forward is to a copy of another day; the one of the usual day would lead back."""
+        self.web.mode = "2001"
+        for name, other, day in (("a", "a/", 5), ("a/", "a", 6)):
+            self.site.pages[f"/web/20010701id_/http://site.example/{name}"] = \
+                302, {"Location": f"http://web.archive.org/web/2001080{day}id_/http://site.example:80/{other}#top"}, b""
+        self.site.pages["/web/20010805id_/http://site.example/a/"] = 200, {"Content-Type": "text/html"}, b"home"
+        for start in ("a", "a/", "a"):  # the second time leads back at first
+            url = f"http://site.example/{start}"
+            for _ in range(4):
+                answer = self.web.answer(get(url))
+                if not answer.startswith(b"HTTP/1.0 302"):
+                    break
+                url = re.search(rb"(?i)location: (\S+?)(?:#.*)?\r", answer)[1].decode()
+            self.assertTrue(answer.endswith(b"home"), start)
 
 
 class SafetyTests(unittest.TestCase):
