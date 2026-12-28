@@ -15,6 +15,7 @@ from pathlib import Path
 import chat
 import fdo
 import names
+import mail
 import oscar
 import p3
 import pages
@@ -188,6 +189,11 @@ class LinkTests(unittest.TestCase):
                 body = b"zA\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, value.rjust(4, b"\0")))
                 opened = b"".join(f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body))))
                 found = None if label in pages.ELSEWHERE.values() else pages.load(label, "Tester")  # not for headlines and web sites, whose title is the label
+                others = {"Mail": fdo.atom(mail.OPEN_MAILBOX, b"\x1d"), "Chat Now": b"Lobby", **{title: web.open_browser(web.START + page) for title, page in (
+                    ("Calendar", "calendar"), ("Mail Controls", "mailcontrols"), ("My Profile", "profile"), ("My AOL", "myaol"))}}
+                if label in others:
+                    self.assertIn(others[label], opened)
+                    continue
                 self.assertIn(windows.text_bytes(found[1] if found else label), opened)
 
     def test_closing_aol_and_unsupported_requests_are_answered(self):
@@ -243,8 +249,8 @@ class LinkTests(unittest.TestCase):
     def test_toolbar_buttons(self):
         help_page = pages.load("help", "Tester")[1].encode()
         self.assertIn(help_page, self.click("2c9310")[-1])
-        other = self.click("2c9366")[-1]
-        self.assertIn(b'"Invitations" is not available on this server.', other)
+        other = self.click("2c9321")[-1]
+        self.assertIn(b'"Message to Pager" is not available on this server.', other)
         self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), other)
         for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money")):
             self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
@@ -259,27 +265,32 @@ class LinkTests(unittest.TestCase):
     def test_every_menu_entry_leads_somewhere(self):
         link = signed_on()
         for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values(), *(("", k) for k in pages.ALIASES.values())):
-            if keyword and keyword != "invitations":
+            if keyword:
                 self.assertTrue(link._known(keyword), keyword)
             self.assertTrue(title or keyword)
+        without = {title for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values()) if not keyword}
+        self.assertEqual(without, {"AOL Devices", "Insider Savings", "Member Rewards", "Message to Pager", "Newsletters", "Quick Checkout"})
+        for name in pages.keywords():  # no button was left out because its page is missing
+            line = pages.re.search(r"\{buttons:([^}]*)\}", (pages.FOLDER / f"{name}.txt").read_text(encoding="utf-8"))
+            self.assertEqual(len(pages.chosen(line[0])) if line else 0, len(line[1].split(",")) if line else 0, name)
 
     def test_hot_keys_and_favorite_places(self):
         a, news = fdo.atom, pages.load("news", "Tester")[1].encode()
         hot_key = fdo.stream(a(windows.RESPONSE_ID, b"\0\0\0\7"), a(fdo.ADDRESS, b"What's New"))
         self.assertIn(news, self.ask(b"Kk", hot_key)[-1])
         self.assertIn(news, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, b"aol://1722:new")))[-1])
-        for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"AOL Visa"), (b"aol://1391:45-51525", b"Partnership Area"), (b"aol://1722:reminder", b"Gift Reminder"), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
+        for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"Visa"), (b"aol://1391:45-51525", b"Royal Bank"), (b"aol://1391:44-53350", b"Insider Savings"), (b"aol://1722:reminder", b"start.test/calendar"), (b"aol://1391:44-53354", fdo.atom(fdo.INVOKE_LOCAL, b"\x29\x17\xfb")), (b"aol://1722:preferences", fdo.atom(fdo.INVOKE_LOCAL, b"\x2c\x84\x0e")), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
             self.assertIn(title, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, address)))[-1])
 
     def test_menu_entries_of_the_canadian_build(self):
         clock = fdo.stream(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\7"), fdo.atom(fdo.ADDRESS, b"-Mn"))
         self.assertIn(b"You have been online for 0 minutes", self.ask(b"f1", clock)[-1])
         self.assertIn(fdo.atom((73, 0), b"\7"), self.click("2cfa2b")[-1])
-        self.assertIn(b'"Billing" is not available', self.click("2cfa2a")[-1])
+        self.assertIn(b"does not send you a bill", self.click("2cfa2a")[-1])
 
     def test_menu_entries_that_send_only_a_number(self):
         link = signed_on()
-        self.assertIn(b'"Calendar" is not available', link._token(b"f2", b"", b"\0\x2c\xf5\xbe"))
+        self.assertIn(web.open_browser(web.START + "calendar"), link._token(b"f2", b"", b"\0\x2c\xf5\xbe"))
         self.assertIn(fdo.atom((73, 0), b"\7"), link._token(b"f2", b"", b"\0\x2c\xf1\xd8"))
 
     def test_looking_up_a_profile(self):

@@ -1,0 +1,5 @@
+Billing
+This server is run by a private person, not by AOL. AOL does not send you a bill for it and knows nothing about it.
+
+Never enter a card number here. If a message asks for one, or for your password, do not answer it. Use Notify AOL to tell the person who runs this server.
+{buttons: guides, help}

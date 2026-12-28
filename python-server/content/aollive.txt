@@ -1,0 +1,5 @@
+Live Events
+No event is planned at the moment.
+
+The chat rooms are always open. Chat Now takes you to a room with people in it.
+{buttons: chatnow, chat, boards, calendar}

@@ -26,7 +26,7 @@ Download this repository and open a terminal in its `python-server` folder.
 
 It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. People cannot
 sign up by themselves. `python accounts.py list` shows the names; `password` and
-`remove` change or delete one. `remove` also erases the mailbox, buddy list, profile, favorites and messages on the boards, after asking you to
+`remove` change or delete one. `remove` also erases the mailbox, buddy list, profile, favorites, calendar and messages on the boards, after asking you to
 type the name again, so the next person with that name starts fresh. Do it while the member is signed off.
 If you start the server with other places for these files, give `accounts.py` the same `--mail`, `--buddies` and `--boards`.
 
@@ -142,6 +142,15 @@ a random room where people are. **Find** lists the rooms with your words in thei
 
 **Ignore**, under the list of people, hides what the chosen person says, for you only and until you sign off. Click it
 again to undo it. To also stop instant messages, use **Setup**, **Preferences** (or **Settings**), **Privacy** in the Buddy List.
+
+**Calendar.** Keyword `calendar`, or the Calendar button. A date can return every year, for birthdays. At sign-on, AOL shows what is on
+for today and tomorrow. Calendars are kept in `favorites.json`, readable for you.
+
+**Mail Controls.** Keyword `mailcontrols`: members choose screen names, addresses or whole places (`@example.com`) they want no mail from.
+A member who is blocked gets a message saying so; mail from the internet is dropped.
+
+**Pages to make your own.** The menus also lead to `conditions` (your rules), `aollive` (events you plan), `billing`, `guides` and
+`signonafriend`. Each is a file in `content`; read them before you invite people, `conditions` above all.
 
 **Profiles.** Keyword `profile` opens a page to write one, up to 500 characters. Others see it when they double-click
 your name in a chat room, or press Ctrl+G and type your name. It is kept in the `buddies` folder, and you can read it.

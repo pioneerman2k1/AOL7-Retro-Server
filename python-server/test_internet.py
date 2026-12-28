@@ -204,6 +204,13 @@ class Incoming(InternetTests):
         self.assertEqual(len(rows), 7)
         self.assertTrue(all("@" in row[2] for row in rows), rows)
 
+    def test_blocked_senders(self):
+        self.imap.box = {1: plain("me+ann@example.com", "Spam <a@spam.example>"), 2: plain("me+ann@example.com", "Rene <r@example.org>")}
+        self.post.refuse("Ann", "@spam.example")
+        self.net.fetch()
+        self.assertEqual([row[2] for row in self.post.rows("Ann", "new")], ["r@example.org"])
+        self.assertEqual(self.imap.seen, {1, 2})
+
     def test_too_large_and_damaged(self):
         self.imap.box = {1: plain("me+ann@example.com"), 2: plain("me+ann@example.com", extra="Content-Type: text/plain; charset=nonsense\r\n"),
                          3: plain("me+ann@example.com", extra="Content-Type: text/html\r\n").replace(b"words", b"<style>x</style><p>a<script>b</script><p>c")}

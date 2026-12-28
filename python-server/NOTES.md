@@ -6,8 +6,8 @@ Tests: `python -m unittest`
 ## State
 Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566 and Canadian rev. 4114.68a) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
-through the relay. Screen names are saved in AOL's own list, and toolbar buttons open a page or
-say the part is not available. **Instant messages, the buddy list,
+through the relay. Screen names are saved in AOL's own list, and menus and toolbar buttons open a page,
+a web site or a window; `pages.FORMS` lists the few that do not. **Instant messages, the buddy list,
 chat rooms and mail work** between the builds, and **web pages** open in AOL's browser.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
@@ -263,6 +263,10 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - This AOL has no file transfer between members (use mail) and no warnings, so the server has neither.
 - Without the relay, AOL does not notice when the server disappears, and must be ended by hand.
 - The address book stays on the member's computer. AOL asks for a copy with `AN` ("ClientRequestList"), which gets no answer.
+- The same numbers open the same windows in all three versions, with `(0,20)`: `2c840e` Preferences, `2917fb` Address Book.
+- The US version keeps a calendar on disk (`2c436f`, `MyCalendar.html`) that must first register at `aolsvc.aolcalendar.aol.com`
+  (`POST /_cqr/Synchronize`). It runs the answer as a script if the header `x-iamaze-pipe-status` is `ok`, so the answer opens the
+  server's own calendar in that window. All versions then share the same dates.
 - Internet mail was tested with stand-ins only.
 - Menu entries not listed in `FORMS` get a window without a proper title.
 

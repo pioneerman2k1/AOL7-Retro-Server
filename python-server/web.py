@@ -29,6 +29,10 @@ OFF, LIVE = "off", "live"         # or a year: pages as the Internet Archive sav
 ARCHIVE = "web.archive.org"
 START = "http://start.test/"      # answered here; .test never exists on the internet
 OWN = ("absync.aol.com", "sa.payment.aol.com")  # AOL calls these by itself (address book, payments): never passed on
+# The US version has a calendar on disk that only works with AOL's own servers. It runs the answer to its first request as a
+# script: this one makes it stop waiting and opens our calendar in the same window.
+CALENDAR = ".aolcalendar.aol.com"
+TO_CALENDAR = f'(CXPipe.currentQuery=null,window.location.href="{START}calendar",null)'
 OPEN = (48, 15)                   # opens AOL's browser at an address
 QUOTES = "http://finance.yahoo.com/q?d=t&s="
 QUOTE_FORM = '<form action="money"><b>Stock symbol:</b> <input name="s" size="8"> <input type="submit" value="Get Quote"></form>'
@@ -201,7 +205,7 @@ class Web:
         self.dates = OrderedDict()  # address -> date of the saved copy that another page forwarded to
 
     def answer(self, request: bytes, member=None) -> bytes:
-        """The whole reply to one request of the browser. ``member`` has ``kids``, and ``my_aol(query, own)`` and ``profile(query, own)``."""
+        """The whole reply to one request of the browser. ``member`` has ``kids``, and pages of the member's own: see myaol.Me."""
         try:
             method, url, headers, body = parse(request)
             if method == "CONNECT":
@@ -209,6 +213,10 @@ class Web:
             host = urlsplit(url).hostname
             if host in OWN:
                 return reply(404, "Not Found", {}, b"")
+            if host and host.endswith(CALENDAR):
+                if method == "POST":
+                    return reply(200, "OK", {"content-type": "text/plain", "x-iamaze-pipe-status": "ok"}, TO_CALENDAR.encode())
+                return reply(200, "OK", {"content-type": "text/html"}, b"<html></html>")
             if host == urlsplit(START).hostname:
                 return self._own(url, headers.get("referer", ""), member)
             if self.mode == OFF:
@@ -240,6 +248,8 @@ class Web:
             page = member.my_aol(query, referer.startswith(START))
         elif name == "profile" and member:
             page = member.profile(query, referer.startswith(START))
+        elif name in ("calendar", "mailcontrols") and member:
+            page = (member.calendar if name == "calendar" else member.mail_controls)(query, referer.startswith(START))
         elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
             return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
         elif name in found.names:

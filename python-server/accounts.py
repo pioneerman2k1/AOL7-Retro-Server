@@ -2,7 +2,7 @@
 
     python accounts.py add NAME        create an account (asks for a password)
     python accounts.py password NAME   change a password
-    python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile, favorites and messages on the boards
+    python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile, favorites, calendar and messages on the boards
     python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms or message boards, no mail from the internet
     python accounts.py limit NAME teen  only chat rooms of the server, such as the Lobby, not those of members
     python accounts.py limit NAME none  remove the limit
@@ -144,7 +144,7 @@ def main():
             if not kept and not known:
                 raise ValueError(f"there is no account named {args.name}")
             if not args.yes:
-                print(f"This erases {args.name} with mailbox, buddy list, profile, favorites and messages on the boards. It cannot be undone.\n"
+                print(f"This erases {args.name} with mailbox, buddy list, profile, favorites, calendar and messages on the boards. It cannot be undone.\n"
                       "Mail in other people's mailboxes stays. The member should not be signed on now.")
                 if key(input("Type the screen name again to go on: ")) != key(args.name):
                     raise ValueError("nothing was removed")

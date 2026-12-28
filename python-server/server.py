@@ -58,12 +58,14 @@ SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+G and Ctrl+L
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
-             "profile": "profile", "myprofile": "profile"}  # keyword -> its page in web.py
+             "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols"}  # keyword -> its page in web.py
 CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
     **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
     **dict.fromkeys(("im", "instantmessage"), fdo.atom(fdo.INVOKE_LOCAL, chat.NEW_MESSAGE)),
+    "preferences": fdo.atom(fdo.INVOKE_LOCAL, bytes.fromhex("2c840e")),
+    "addressbook": fdo.atom(fdo.INVOKE_LOCAL, bytes.fromhex("2917fb")),
 }
 
 
@@ -481,13 +483,21 @@ class Link:
                 timer = threading.Timer(MAIL_DELAY, self._waiting_mail, [self.name])
                 timer.daemon = True
                 timer.start()
-                return out + self._stream(windows.close("signon")) + self._open("welcome") + self._stream(names.ask(0))
+                return out + self._stream(windows.close("signon")) + self._open("welcome") + self._reminder() + self._stream(names.ask(0))
             self.tries += 1
             if self.tries >= MAX_TRIES:
                 return out + self._sign_off()
             message = "That screen name and password do not match an account. Please try again."
         form = windows.sign_on_form(message, 16, accounts.MAX_PASSWORD)
         return out + self._stream(windows.close("signon")) + self._stream(form)
+
+    def _reminder(self) -> bytes:
+        """What the member's calendar has for today and tomorrow."""
+        soon = self.me.soon(1)
+        if not soon:
+            return b""
+        text = "\n".join(f"{when}: {what}" for when, what in soon)
+        return self._stream(windows.page("reminder", "Reminder", text, [("Calendar", "calendar")], height=6), secret=True)
 
     def _waiting_mail(self, name: str):
         if self.name == name and self.post.unread(name):

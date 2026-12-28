@@ -14,7 +14,10 @@ FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
 MAX_LABEL = 10  # longer keywords get no button of their own accord
 UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen")  # shown in place of another page
-ALIASES = {"lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldice": "dice",
+ALIASES = {"friend": "signonafriend", "live": "aollive", "liveevents": "aollive", "groups": "boards", "teens": "seventeen", "teen": "seventeen",
+           "reminder": "calendar", "reminders": "calendar", "giftreminder": "calendar", "bill": "billing", "tos": "conditions", "rules": "conditions", "guide": "guides",
+           "blockmail": "mailcontrols", "ftp": "tucows", "wedding": "theknot",
+           "lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldice": "dice",
            "members": "memberdirectory", "peopledirectory": "memberdirectory", "membersearch": "memberdirectory", "findachat": "chat", "chatsearch": "chat",
            "board": "boards", "messageboard": "boards", "messageboards": "boards", "bulletinboard": "boards", "bulletinboards": "boards",
            # what AOL's own hot keys and favorite places ask for
@@ -22,76 +25,76 @@ ALIASES = {"lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldi
             "aolshop": "shopping", "aolsearch": "search", "researchandlearn": "research", "yell": "yellowpages",
            "classifieds": "craigslist", "currencyconverter": "quotes", "shares": "quotes", "mortgage": "money", "savings": "money", "russell": "horoscopes",
            "cinema": "moviefone", "buildawebpage": "hometown", "computingtips": "computers", "recipies": "recipes", "holidaybargains": "lastminute", "flights": "expedia"}  # other keywords for the same thing
-ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards"}  # buttons can lead to these, which are not pages
+ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards", "calendar": "Calendar", "mailcontrols": "Mail Controls", "profile": "My Profile", "myaol": "My AOL", "mail": "Mail", "memberdirectory": "Directory"}  # buttons can lead to these, which are not pages
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
 FORMS = {
     # US build
     "2c9318": ("Mail Center", "mail"), "2c9364": ("Greetings", "greetings"), "2c9344": ("Newsletters", ""), "2c931d": ("Chat Now", "chatnow"),
-    "2c931e": ("Find a Chat", "chat"), "2c931f": ("Start Your Own Chat", "chat"), "2c9320": ("Live Events", ""),
+    "2c931e": ("Find a Chat", "chat"), "2c931f": ("Start Your Own Chat", "chat"), "2c9320": ("Live Events", "aollive"),
     "29cb31": ("Member Profile", "memberprofile"), "2c9326": ("Member Directory", "memberdirectory"), "2c9321": ("Message to Pager", ""),
-    "2c9325": ("Create a Home Page", "hometown"), "2c9324": ("Groups", ""), "2c9323": ("Sign on a Friend", ""), "2c9327": ("Personals", "personals"),
-    "2c9328": ("White Pages", "whitepages"), "2c9329": ("Yellow Pages", "yellowpages"), "2c930a": ("You've Got Pictures", ""),
-    "2c9331": ("Calendar", ""), "2c936b": ("Car Buying", "auto"), "2ccf7a": ("Download Center", "download"), "2c932f": ("Government Guide", "whitehouse"),
+    "2c9325": ("Create a Home Page", "hometown"), "2c9324": ("Groups", "boards"), "2c9323": ("Sign on a Friend", "signonafriend"), "2c9327": ("Personals", "personals"),
+    "2c9328": ("White Pages", "whitepages"), "2c9329": ("Yellow Pages", "yellowpages"), "2c930a": ("You've Got Pictures", "pictures"),
+    "2c9331": ("Calendar", "calendar"), "2c936b": ("Car Buying", "auto"), "2ccf7a": ("Download Center", "download"), "2c932f": ("Government Guide", "whitehouse"),
     "2c9330": ("Homework Help", "homework"), "2c9333": ("Maps", "maps"), "2c9336": ("Medical References", "webmd"), "2c9337": ("Movie Showtimes", "moviefone"),
     "2c9335": ("Recipe Finder", "recipes"), "2c936c": ("Sports Scores", "sports"), "2c9338": ("Stock Portfolios", "quotes"), "2c9334": ("Stock Quotes", "quotes"),
     "2c932e": ("Travel", "travel"), "2c936d": ("TV Listings", "tvguide"), "2c933e": ("Parental Controls", "parentalcontrols"), "2da4db": ("My AOL", "myaol"),
-    "2c930b": ("Dictionary", "dictionary"), "2c930d": ("Print Central", ""), "2c930e": ("Printer Supplies", ""), "2ce3eb": ("Printing Services", ""),
+    "2c930b": ("Dictionary", "dictionary"), "2c930d": ("Print Central", "hp"), "2c930e": ("Printer Supplies", "epson"), "2ce3eb": ("Printing Services", "kinkos"),
     "2c9317": ("What's New", "news"), "2c930c": ("Thesaurus", "thesaurus"), "2c9340": ("Quick Checkout", ""), "2da4dd": ("AOL Devices", ""),
     "2c931c": ("Chat", "chat"), "2c932a": ("Shopping", "shopping"), "2c9367": ("Internet", "internet"),
-    "2da4da": ("Radio", "radio"), "28b8b7": ("Quotes", "quotes"), "2c9366": ("Invitations", "invitations"),
+    "2da4da": ("Radio", "radio"), "28b8b7": ("Quotes", "quotes"), "2c9366": ("Invitations", "evite"),
     # UK build
     "2ce3ab": ("Chat", "chat"), "2da7bf": ("Shopping", "shopping"), "2cbf68": ("Shopping", "shopping"),
     "2cfa20": ("Web", "internet"), "2ce3a9": ("Web", "internet"), "2da7ba": ("Your Money", "quotes"),
     "2da82e": ("Parental Controls", "parentalcontrols"), "2879cb": ("Parental Controls", "parentalcontrols"),
     "2ce2b9": ("My AOL", "myaol"), "2c67ce": ("Chat", "chat"), "2ca64c": ("Help With Keywords", "help"),
     "2cbf69": ("AOL Help", "help"), "2ceada": ("What's New", "news"), "2bf96b": ("Thesaurus", "thesaurus"), "2bb4b3": ("Dictionary", "dictionary"),
-    "2d1b3b": ("Email Extras", "greetings"), "2d1b3c": ("Communications Centre", "chat"), "2c4a17": ("AOL Live", ""),
-    "2d233c": ("Groups", ""), "2bc03c": ("Conditions of Service", ""), "2d72fc": ("Guides and Hosts", ""), "2cbec2": ("People Directory", "memberdirectory"),
-    "2da78f": ("Banking", "money"), "2ce3c4": ("Travel Booking", "travel"), "2cbf6a": ("Classifieds", "craigslist"), "2da792": ("Gift Reminder", ""),
+    "2d1b3b": ("Email Extras", "greetings"), "2d1b3c": ("Communications Centre", "chat"), "2c4a17": ("AOL Live", "aollive"),
+    "2d233c": ("Groups", "boards"), "2bc03c": ("Conditions of Service", "conditions"), "2d72fc": ("Guides and Hosts", "guides"), "2cbec2": ("People Directory", "memberdirectory"),
+    "2da78f": ("Banking", "money"), "2ce3c4": ("Travel Booking", "travel"), "2cbf6a": ("Classifieds", "craigslist"), "2da792": ("Gift Reminder", "calendar"),
     "2cbf6d": ("Greetings", "greetings"), "2ce3bf": ("Horoscopes", "horoscopes"), "2ce3c1": ("Maps", "maps"), "2cfef6": ("Member Interest Profiles", "memberdirectory"),
     "2da790": ("Reference Library", "reference"), "2da791": ("Shares", "quotes"), "2d1de3": ("TV Listings", "tvguide"), "2cf999": ("Parental Controls", "parentalcontrols"),
     "2d0fb8": ("All About the Internet", "internet"), "2c4eb1": ("Build Your Web Page", "hometown"), "2da794": ("Search", "search"),
-    "2da793": ("Help With the Internet", "help"), "2cf5dc": ("Hometown", "hometown"), "2cf5be": ("Calendar", ""), "29ce27": ("Calendar", ""), "2cc2d0": ("Channels", "internet"),
+    "2da793": ("Help With the Internet", "help"), "2cf5dc": ("Hometown", "hometown"), "2cf5be": ("Calendar", "calendar"), "29ce27": ("Calendar", "calendar"), "2cc2d0": ("Channels", "internet"),
     # Canadian build
-    "2cc25b": ("Mail Center", "mail"), "2cc25c": ("Mail Controls", ""), "2cc25d": ("Greetings", "greetings"), "2cc253": ("Chat", "chat"),
-    "2cc248": ("Chat Now", "chatnow"), "2cc24d": ("Find a Chat", "chat"), "2cc24e": ("Start Your Own Chat", "chat"), "2cc24f": ("Live Events", ""),
-    "2cc250": ("Message to Pager", ""), "2c9c66": ("Create a Home Page", "hometown"), "2c9c67": ("Groups", ""), "2cc251": ("Sign on a Friend", ""),
+    "2cc25b": ("Mail Center", "mail"), "2cc25c": ("Mail Controls", "mailcontrols"), "2cc25d": ("Greetings", "greetings"), "2cc253": ("Chat", "chat"),
+    "2cc248": ("Chat Now", "chatnow"), "2cc24d": ("Find a Chat", "chat"), "2cc24e": ("Start Your Own Chat", "chat"), "2cc24f": ("Live Events", "aollive"),
+    "2cc250": ("Message to Pager", ""), "2c9c66": ("Create a Home Page", "hometown"), "2c9c67": ("Groups", "boards"), "2cc251": ("Sign on a Friend", "signonafriend"),
     "2c9c6b": ("Member Directory", "memberdirectory"), "2c9c6c": ("Personals", "personals"), "2cba4a": ("People Finder", "whitepages"),
-    "2cb9d1": ("Shopping", "shopping"), "2cc252": ("Business Finder", "yellowpages"), "2cb7db": ("Calendar", ""), "2c9c71": ("Car Buying", "auto"),
+    "2cb9d1": ("Shopping", "shopping"), "2cc252": ("Business Finder", "yellowpages"), "2cb7db": ("Calendar", "calendar"), "2c9c71": ("Car Buying", "auto"),
     "2cb817": ("Classifieds", "craigslist"), "2cba45": ("Dictionary", "dictionary"), "2cba46": ("Horoscopes", "horoscopes"), "2cba47": ("Maps", "maps"),
     "2c9c88": ("Medical References", "webmd"), "2cb863": ("Movie Showtimes", "moviefone"), "2c9c8a": ("Personals", "personals"),
     "2cb492": ("Recipes", "recipes"), "2c9c8c": ("Scoreboards", "sports"), "2cba49": ("Stock Portfolios", "quotes"), "2c9c8e": ("Stock Quotes", "quotes"),
-    "2c9c8f": ("Travel", "travel"), "2cb88c": ("TV Listings", "tvguide"), "2cfa5b": ("You've Got Pictures", ""), "2cb48b": ("AOL Help", "help"),
+    "2c9c8f": ("Travel", "travel"), "2cb88c": ("TV Listings", "tvguide"), "2cfa5b": ("You've Got Pictures", "pictures"), "2cb48b": ("AOL Help", "help"),
     "2cfa23": ("Parental Controls", "parentalcontrols"), "2cfa26": ("Screen Names", "screennames"), "2cfa27": ("Passwords", "screennames"),
-    "2cc257": ("My AOL", "myaol"), "2cfa25": ("My Profile", "profile"), "2cfa2a": ("Billing", ""), "2cc259": ("Quick Checkout", ""), "2db23e": ("AOL Devices", ""),
-    "2cf921": ("Preferences", ""), "2d4d6e": ("Online Clock", "onlineclock"),
-    "2cb9d3": ("Internet", "internet"), "2cb9d7": ("Newsgroups", ""), "2cb9db": ("FTP", ""), "2cfa4f": ("Dictionary", "dictionary"), "2cfa50": ("Thesaurus", "thesaurus"),
+    "2cc257": ("My AOL", "myaol"), "2cfa25": ("My Profile", "profile"), "2cfa2a": ("Billing", "billing"), "2cc259": ("Quick Checkout", ""), "2db23e": ("AOL Devices", ""),
+    "2cf921": ("Preferences", "preferences"), "2d4d6e": ("Online Clock", "onlineclock"),
+    "2cb9d3": ("Internet", "internet"), "2cb9d7": ("Newsgroups", "newsgroups"), "2cb9db": ("FTP", "tucows"), "2cfa4f": ("Dictionary", "dictionary"), "2cfa50": ("Thesaurus", "thesaurus"),
     # both
     "2c9310": ("AOL Help", "help"), "2c9313": ("Help With Keywords", "help"),
     "2c933d": ("My Profile", "profile"), "2c9342": ("Screen Names", "screennames"), "2c9343": ("Passwords", "screennames"),
-    "2c931a": ("Mail Controls", ""), "2c9369": ("Newsgroups", ""), "2c936a": ("FTP", ""), "2c936f": ("Personals", "personals"), "2c9314": ("Billing", ""),
+    "2c931a": ("Mail Controls", "mailcontrols"), "2c9369": ("Newsgroups", "newsgroups"), "2c936a": ("FTP", "tucows"), "2c936f": ("Personals", "personals"), "2c9314": ("Billing", "billing"),
 }
 # The US and Canadian builds' own favorite places, aol://1391: and this number.
 PLACES = {
-    "44-53347": ("Using Favorite Places", "help"), "44-53348": ("AAdvantage", ""), "44-53349": ("AOL Visa", ""), "44-53350": ("Insider Savings", ""),
-    "44-53351": ("Long Distance", ""), "44-53352": ("Member Rewards", ""), "44-53353": ("Sign on a Friend", ""), "44-53354": ("Address Book", ""),
-    "44-53355": ("Buddy List", "buddylist"), "44-53357": ("Chat", "chat"), "44-53358": ("Groups", ""), "44-53359": ("Instant Messages", "im"),
+    "44-53347": ("Using Favorite Places", "help"), "44-53348": ("AAdvantage", "aadvantage"), "44-53349": ("AOL Visa", "visa"), "44-53350": ("Insider Savings", ""),
+    "44-53351": ("Long Distance", "att"), "44-53352": ("Member Rewards", ""), "44-53353": ("Sign on a Friend", "signonafriend"), "44-53354": ("Address Book", "addressbook"),
+    "44-53355": ("Buddy List", "buddylist"), "44-53357": ("Chat", "chat"), "44-53358": ("Groups", "boards"), "44-53359": ("Instant Messages", "im"),
     "44-53360": ("People Directory", "memberdirectory"), "44-53361": ("White Pages", "whitepages"), "45-42207": ("AOL@School", "learning"),
     "44-53362": ("Hometown", "hometown"), "44-53363": ("Find a Chat", "chat"), "44-53364": ("Horoscopes", "horoscopes"), "44-53365": ("Portfolios", "quotes"),
     "44-53366": ("Movies", "moviefone"), "44-53367": ("Music", "music"), "44-53369": ("National Weather", "weather"), "44-53370": ("Private Chat", "chat"),
     "44-53371": ("Sports Scores", "sports"), "44-53372": ("Stock Quotes", "quotes"), "44-53373": ("TV Listings", "tvguide"), "44-53374": ("US News", "usnews"),
-    "44-53375": ("Computing Help", "computers"), "44-53377": ("Billing", ""), "44-53378": ("Mail Controls", ""), "44-53379": ("New Member Welcome", "welcome"),
+    "44-53375": ("Computing Help", "computers"), "44-53377": ("Billing", "billing"), "44-53378": ("Mail Controls", "mailcontrols"), "44-53379": ("New Member Welcome", "welcome"),
     "44-53380": ("Parental Controls", "parentalcontrols"), "44-53381": ("Passwords", "screennames"), "44-53382": ("Quick Start", "help"),
     "44-53383": ("Screen Names", "screennames"),
     # the Canadian build came from a bank, and has its links in a menu and two buttons
-    "45-51525": ("Royal Bank/AOL Partnership Area", ""), "45-51538": ("Online Banking", "money"), "45-51533": ("Online Banking", "money"),
+    "45-51525": ("Royal Bank/AOL Partnership Area", "royalbank"), "45-51538": ("Online Banking", "money"), "45-51533": ("Online Banking", "money"),
     "45-51545": ("Online Trading", "quotes"), "45-51547": ("Starting Your Professional Career", "monster"), "45-51548": ("Travel Essentials", "travel"),
-    "45-51551": ("Buying a Car", "auto"), "45-51555": ("Getting Married", ""), "45-51558": ("Buying a Home", ""), "45-51559": ("Retirement", "money"),
-    "45-51561": ("Estate Planning", ""),
+    "45-51551": ("Buying a Car", "auto"), "45-51555": ("Getting Married", "theknot"), "45-51558": ("Buying a Home", "mls"), "45-51559": ("Retirement", "money"),
+    "45-51561": ("Estate Planning", "nolo"),
 }
 # Keywords that AOL's own menus use, for what this server does not have.
-MISSING = {"hobbies": "Hobbies", "reminder": "Gift Reminder", "teens": "Teens", "preferences": "Preferences", "lottery": "National Lottery", "friend": "Sign on a Friend", "aollive": "AOL Live", "calendar": "Calendar", "memberrewards": "Member Rewards", "perks": "Member Perks", "billing": "Billing"}
+MISSING = {"memberrewards": "Member Rewards", "perks": "Member Perks"}
 # Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada), and writing an instant message (US).
 # The keywords are those of server.OWN_WINDOWS.
 OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist", "2ceeae": "im"}
@@ -103,7 +106,7 @@ def keywords() -> list:
 
 def listing() -> str:
     """The keywords that are not web sites, one per line. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "chat", "chat now", "member directory", "mail", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail controls", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
 
 
 def chosen(text: str) -> list:

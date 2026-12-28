@@ -218,6 +218,9 @@ class Internet:
         if not sender:
             self.skipped.add(number)
             return
+        if self.post.refuses(name, email.utils.parseaddr(sender)[1] or sender):
+            server.uid("STORE", number, "+FLAGS", "(\\Seen)")
+            return
         if too_large:
             body, file = b"This message is too large for AOL. It is still in the mailbox outside.", None
         self.post.deliver(name, sender, subject, body, file)

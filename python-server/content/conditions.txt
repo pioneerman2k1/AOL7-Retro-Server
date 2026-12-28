@@ -1,0 +1,10 @@
+Conditions of Service
+The rules of this server:
+
+- Be kind. Do not threaten, insult or bother people.
+- Do not post what others told you in private, or where they live.
+- Do not ask anybody for a password.
+- Post nothing that is not fit for all ages.
+
+The person who runs this server can remove messages and screen names.
+{buttons: guides, parentalcontrols}

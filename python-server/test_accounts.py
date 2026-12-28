@@ -56,6 +56,8 @@ class AccountTests(unittest.TestCase):
             liked.change(name, "nick", True)
             post.set_key(name, b"k")
             forum.post(name, "games", 0, name, "hi")
+            liked.change_date(name, ["2001-12-25", "Christmas", True], True)
+            post.refuse(name, "Somebody")
         post.deliver("Retro Fan", "Ann", "one", b"x", mail.File(b"a.txt", b"data"))
         post.deliver("Ann", "Retro Fan", "two", b"x")
         self.assertIn("nothing was removed", self.run_tool("remove", "Retro Fan", typed=["ann"]))
@@ -63,6 +65,7 @@ class AccountTests(unittest.TestCase):
         self.members.remove("Retro Fan")  # as earlier versions did
         self.assertIn("still here", self.run_tool("add", "RetroFan"))
         self.assertEqual(self.run_tool("remove", "retrofan", typed=["Retro Fan"]), "")
+        self.assertEqual((liked.dates("Retro Fan"), post.refused("Retro Fan")), ([], []))
         for store in (hub, post, liked, forum):
             self.assertEqual((store.keeps("Retro Fan"), store.keeps("Ann")), (False, True))
         self.assertEqual([row[3] for row in post.rows("Ann", "new")], ["two"])

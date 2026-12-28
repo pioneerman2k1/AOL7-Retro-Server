@@ -55,6 +55,9 @@ ROBOT = "AOL"  # signs return receipts
 CHUNK = 200
 
 
+MAX_REFUSED, MAX_REFUSED_NAME = 200, 100
+
+
 class Refused(Exception):
     """A message that cannot be sent; the text is shown to its writer."""
 
@@ -170,6 +173,7 @@ class Mail:
             create table if not exists sealed (message integer primary key, head blob, sender_key blob);
             create table if not exists lock (message integer, owner text, box blob, primary key (message, owner));
             create table if not exists file (message integer primary key, name blob, size integer, data blob, tag blob);
+            create table if not exists refused (owner text, sender text, primary key (owner, sender));
             create table if not exists receipt (message integer, owner text, primary key (message, owner));
             create trigger if not exists detach after delete on message begin
                 delete from file where message = old.id;
@@ -186,14 +190,31 @@ class Mail:
 
     def keeps(self, owner: str) -> bool:
         with self.lock:
-            return any(self.db.execute(f"select 1 from {table} where owner=? limit 1", (key(owner),)).fetchone() for table in ("box", "member_key"))
+            return any(self.db.execute(f"select 1 from {table} where owner=? limit 1", (key(owner),)).fetchone() for table in ("box", "member_key", "refused"))
 
     def forget(self, owner: str):
         """Erase a mailbox. What this member sent stays in the mailboxes of others."""
         with self.lock, self.db:
-            for table in ("box", "member_key", "lock", "receipt"):
+            for table in ("box", "member_key", "lock", "receipt", "refused"):
                 self.db.execute(f"delete from {table} where owner=?", (key(owner),))
             self.db.execute("delete from message where id not in (select message from box)")
+
+    def refused(self, owner: str) -> list:
+        """The screen names, addresses and @domains this member wants no mail from."""
+        with self.lock:
+            return [row[0] for row in self.db.execute("select sender from refused where owner=? order by sender", (key(owner),))]
+
+    def refuse(self, owner: str, sender: str, on: bool = True):
+        sender = key(sender)[:MAX_REFUSED_NAME]
+        if on and (not sender.strip("@") or len(self.refused(owner)) >= MAX_REFUSED):
+            return
+        with self.lock, self.db:
+            self.db.execute("insert or ignore into refused values (?,?)" if on else "delete from refused where owner=? and sender=?", (key(owner), sender))
+
+    def refuses(self, owner: str, sender: str) -> bool:
+        """``sender`` is a screen name, or an address on the internet."""
+        sender = key(sender)
+        return bool({sender, *(["@" + sender.rpartition("@")[2]] if "@" in sender else [])} & set(self.refused(owner)))
 
     def set_key(self, owner: str, public: bytes):
         with self.lock, self.db:
@@ -244,6 +265,8 @@ class Mail:
         receivers = list(dict.fromkeys(key(name) for name in wanted))
         if locked and (not (own_key := self.get_key(sender)) or set(locked.boxes) != {*receivers, key(sender)}):
             raise Refused("Not sent. The encrypted message is not complete. Please try again.")
+        if closed := [members[k] for k in receivers if k != key(sender) and self.refuses(k, sender)]:
+            raise Refused("Not sent. " + ", ".join(closed)[:200] + " does not accept mail from you.")
         with self.lock:
             for owner in dict.fromkeys([*receivers, key(sender)]):
                 if self.db.execute("select count(*) from box where owner=?", (owner,)).fetchone()[0] >= MAX_BOX:
