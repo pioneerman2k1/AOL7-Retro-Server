@@ -1,12 +1,19 @@
+import contextlib
 import http.server
+import io
+import random
 import re
+import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import fdo
+import mail
 import p3
+import server
 import tunnel
 import ads
 import web
@@ -408,6 +415,73 @@ class InAolTests(unittest.TestCase):
         self.assertEqual(len(net.visits), tunnel.MAX_VISITS)
         net.drop()
         self.assertEqual(net.visits, {})
+
+
+
+class ShelfTest(unittest.TestCase):
+    URL, PAGE = "http://site.example/", b"HTTP/1.0 200 OK\r\n\r\n" + b"hello " * 50
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.folder = Path(holder.name, "pages")
+
+    def test_pages_are_fetched_once_even_after_a_restart(self):
+        for mode, times in (("2001", 1), ("2001", 0), ("1999", 1)):
+            pages = web.Web(mode, self.folder)
+            with mock.patch.object(pages, "_saved", return_value=self.PAGE) as fetch:
+                self.assertEqual(pages.answer(get(self.URL)), self.PAGE)
+            self.assertEqual(fetch.call_count, times, mode)
+
+    def test_only_good_pages_are_saved(self):
+        for answer in (b"HTTP/1.0 302 Found\r\nlocation: http://b.example/\r\n\r\n", web.reply(404, "Not Found", {}, b"no"),
+                       web.reply(200, "OK", {"cache-control": "no-cache"}, b"for now")):
+            pages = web.Web("2001", self.folder)
+            with mock.patch.object(pages, "_saved", return_value=answer):
+                pages.answer(get(self.URL))
+        self.assertEqual(list(self.folder.iterdir()), [])
+        web.Web(web.LIVE, self.folder / "live")
+        self.assertFalse((self.folder / "live").exists())
+
+    def test_files_say_neither_which_address_nor_when(self):
+        web.Shelf(self.folder).put("2001", self.URL, self.PAGE)
+        file, = self.folder.iterdir()
+        self.assertNotIn("site", file.name)
+        self.assertEqual(file.stat().st_mtime % 86400, 0)
+
+    def test_oldest_pages_make_room_and_damage_does_no_harm(self):
+        shelf = web.Shelf(self.folder, 3000)
+        for i in range(12):
+            shelf.put("2001", f"{self.URL}{i}", self.PAGE + random.Random(i).randbytes(400))
+        self.assertLessEqual(shelf.size, 3000)
+        self.assertEqual(shelf.size, sum(f.stat().st_size for f in self.folder.iterdir()))
+        self.assertEqual(web.Shelf(self.folder).size, shelf.size)
+        for file in self.folder.iterdir():
+            file.write_bytes(b"damaged")
+        self.assertEqual({shelf.get("2001", f"{self.URL}{i}") for i in range(12)}, {b""})
+
+
+class DefaultTest(unittest.TestCase):
+    def start(self, *words):
+        """What the server says when it is started from the command line, without waiting for members."""
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            files = [w for name in ("accounts", "buddies", "mail", "boards", "internet-mail", "web-pages") for w in (f"--{name}", str(Path(folder, name)))]
+            with mock.patch("sys.argv", ["server.py", "--host", "127.0.0.1", "--port", "0", *files, *words]), contextlib.redirect_stdout(said), \
+                    mock.patch.object(server.Server, "serve_forever", side_effect=KeyboardInterrupt), mock.patch("signal.signal"), \
+                    mock.patch.object(server.web, "Web", side_effect=web.Web) as made, mock.patch.object(server.mail, "Mail", return_value=mail.Mail()):
+                server.main()
+        return made.call_args[0][0], said.getvalue()
+
+    def test_pages_of_2001_unless_the_owner_chooses(self):
+        self.assertEqual(self.start()[0], "2001")
+        self.assertIn("from 2001", self.start()[1])
+        self.assertEqual(self.start("--web", "off")[0], web.OFF)
+        self.assertIn("web pages are off", self.start("--web", "off")[1])
+
+    def test_members_are_told_who_can_see(self):
+        self.assertIn(web.PRIVACY.encode(), web.start_page("2001"))
+        self.assertNotIn(web.PRIVACY.encode(), web.start_page(web.OFF))
 
 
 if __name__ == "__main__":

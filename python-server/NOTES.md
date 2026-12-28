@@ -25,8 +25,13 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `sites.py`, `keywords.txt`: keywords for web sites, and channels. `myaol.py`: My AOL. Their pages are at `start.test` in `web.py`.
 - `tunnel.py`: the private network inside the connection that messaging and the browser use.
 - `welcome.py`: the Welcome window, laid out like the one of October 2001. `pictures/draw.py` draws its pictures; they are ours.
+- `layout.py`: windows with exact places. `art.py`: sends the pictures. The look of AOL 7.0 (cream windows, blue buttons) is in `windows.py`, taken from the
+  forms inside AOL and pictures of AOL 7.0. Windows of which no picture was found follow that look; they are not copies.
+- `content`: pages. `welcomekids.txt` is the Welcome of members with the limit "kids". Pages and Welcome leave out what a member cannot open (`Link._works`). The news and the guests of AOL Live are real ones of 2001 and 2002, in our own words, from America Online's press releases
+  and www.aollive.aol.com as the Internet Archive saved them. Do not add any without such a source.
 - `landing.py`: front pages of AOL Anywhere and the AAdvantage rewards program.
-- `web.py`: the web proxy for AOL's browser. `ads.py`, `ads.txt`: what saved pages show where an ad was lost.
+- `web.py`: the web proxy for AOL's browser, on by default with pages of 2001. It is not private from whoever runs the server, not even
+  over TLS or with the relay: pages are opened here to be cleaned up. SETUP.md says what that means for members. `ads.py`, `ads.txt`: what saved pages show where an ad was lost.
 - `server.py`: the server.
 - `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
   Its copy in AOL's folder is also the relay on the old PC, see Encryption on Windows 98.
@@ -111,13 +116,15 @@ A window that names a missing picture stays hidden (the UK build's Address Book 
 a request number (0,60) and the picture's id (27,2). The answer repeats the number, then (27,11), "size unknown", to go on with the
 window, and in another stream (27,8), "there is none". AOL reports the rest with `fh` and `ff`, which need no answer.
 A picture the server has is sent in one stream: the number, (27,9) width and height (16 bits each, high byte first), (27,5) the
-data, as often as needed, and (27,13), "complete". The data is a 40-byte header (`welcome._packed`) and a GIF. With a wrong header
+data, as often as needed, and (27,13), "complete". The data is a 40-byte header (`art._packed`) and a GIF. With a wrong header
 AOL complains about low memory again and again. It keeps every picture it gets, so changed ones need a new id; ours are made from the contents.
 
 Exact places: a window or group with orientation (16,8) `5b`, (16,77) 1 and (16,94) 1 puts what is in it at (16,80) x, (16,81) y,
 with (16,78) width and (16,79) height, in pixels from the corner of the window, also inside groups. Without the last two of the
 three, everything goes one below the other. (16,82) is the background color, but not of text areas: put them on a colored
-group with (16,37) 0 and (16,39) 1. A text area shows HTML with links if (25,0) and (25,15) are in it. A link to `aol://1722:` and a keyword comes
+group with (16,37) 0 and (16,39) 1. A text area shows HTML with links if (25,0) and (25,15) are in it,
+but then it never has a scroll bar. For long texts use (25,0), (25,4) 1 and (16,3) 1; with (25,0) alone the links do nothing. AOL knows `&amp;` and `&#149;` but
+drops `&#x27;`, so apostrophes stay as they are. A link to `aol://1722:` and a keyword comes
 back as a favorite place. The empty area after a link that ends the text belongs to that link.
 
 ## Chat rooms
@@ -156,6 +163,10 @@ nothing, waits, and then drops the connection.
 All builds still hold windows from the time before: 2000bd (list of boards), 200058 (folders), 200726, 200072 and 200743 (messages),
 200065 ("Add A Message"). They open with (0,20), but 2000bd first asks the server for form 2000be, which nobody has, Post in
 200065 sends nothing by itself, and some buttons are blank. The server therefore sends windows of its own with the same words.
+
+The list looks like the board of the Radio@AOL Beta Test in a picture of AOL 7.0: the text on top, "Subjects" and "Postings", violet buttons and a violet bar.
+Columns in a list are a tab character in the line and (16,18) with the place of the column. A button cannot start the request of the chosen line,
+but it can send the line's words: `zD`. The server looks them up in the window it sent last, so equal lines get a number.
 
 Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 
@@ -204,6 +215,8 @@ Atom (48,15) with an address opens the browser. An address typed at the top of t
 AOL also calls `absync.aol.com` (address book) and `sa.payment.aol.com` by itself. The server refuses these, so
 nothing goes to today's owner of those names. Errors must have an error status: Internet Explorer runs whatever
 comes back for a script. It hides error pages shorter than about 512 bytes, so ours are longer.
+
+Pages from a year are kept in `webpages` (`web.Shelf`), only good answers: redirects depend on dates that are kept in memory.
 
 `web.py` tries https first and gives the browser http, so links and redirects lose their "s" and cookies
 their "Secure". Modern pages (`<!doctype html>`) are stripped of scripts and styles. It looks a name up

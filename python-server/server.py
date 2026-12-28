@@ -23,8 +23,10 @@ import time
 import traceback
 from collections import deque
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import accounts
+import art
 import boards
 import bot
 import chat
@@ -62,6 +64,7 @@ GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
              "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols", **landing.KEYWORDS}  # keyword -> its page in web.py
 CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
+NOT_FOR_KIDS = (*CHAT_LIST, "chatnow", "boards", "memberdirectory", "slingo", "internet", "web", *landing.KEYWORDS)  # not offered to them
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
     **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
@@ -84,6 +87,7 @@ class Link:
         self.web = pages_from or web.Web()
         self.favorites = favorites or myaol.Favorites()
         self.forum = forum or boards.Boards()
+        self.lines = {}          # the lines of the boards window opened last, and what they ask for
         self.writing = None      # (board, topic or 0) of the message being written for the boards
         self.me = None           # what web pages know about this member
         self.draft = None        # the message being sent
@@ -340,6 +344,9 @@ class Link:
             return self._look_up((self._fields(body)["text"] or [""])[0])
         if token == boards.BOARD:
             return self._board(*boards.read_ask(self._fields(body).get(fdo.DE_DATA, b"")))
+        if token == boards.OPEN:
+            chosen = " ".join((self._fields(body)["text"] or [""])[0].split())
+            return self._board(*boards.read_ask(self.lines[chosen][2:])) if chosen in self.lines else self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         if token == boards.POST:
             return self._post(body)
         if token == chat.SEARCH:
@@ -433,7 +440,7 @@ class Link:
 
     def _missing_art(self, body: bytes) -> bytes:
         try:
-            answers = windows.art_answers(fdo.decode(body), welcome.art)
+            answers = windows.art_answers(fdo.decode(body), art.answer)
         except ValueError as error:
             self.record({"dir": "note", "type": "unreadable", "payload": str(error)})
             return b""
@@ -633,7 +640,7 @@ class Link:
 
     def _directory(self, message: str = "", response_id: bytes = b"", entries=()) -> bytes:
         if self.me.kids:
-            return self._stream(windows.page("site", "Member Directory", "The Member Directory is turned off for this screen name.", (), response_id))
+            return self._stream(windows.page("site", "Member Directory", "The Member Directory is turned off for this screen name.", (), response_id, height=4))
         return self._stream(windows.close("memberdirectory")) + self._stream(chat.directory_window(message, response_id, entries), secret=True)
 
     def _search(self, words: str) -> bytes:
@@ -660,10 +667,12 @@ class Link:
     def _board(self, what: int, number: int = 0, page: int = 0, response_id: bytes = b"") -> bytes:
         """One step in the message boards. ``number`` is that of a board, topic or message."""
         def show(window: str, atoms: bytes) -> bytes:
+            if window in ("board", "boards"):
+                self.lines = boards.lines_of(atoms)
             return self._stream(windows.close(window)) + self._stream(atoms, secret=True)
 
         if self.me.kids:
-            return self._stream(windows.page("site", "Message Boards", "The message boards are turned off for this screen name.", (), response_id))
+            return self._stream(windows.page("site", "Message Boards", "The message boards are turned off for this screen name.", (), response_id, height=4))
         forum, hidden = self.forum, sorted(self.hub.denied(self.name))
         board = forum.find(number) if what in (boards.TOPICS, boards.WRITE, boards.MARK_READ) and number else None
         if what == boards.MARK_READ:
@@ -907,7 +916,7 @@ class Link:
         if key not in pages.keywords():
             if key in CHAT_LIST:
                 if self.me.kids:
-                    return self._stream(windows.page("site", "Chat", "Chat rooms are turned off for this screen name.", (), response_id))
+                    return self._stream(windows.page("site", "Chat", "Chat rooms are turned off for this screen name.", (), response_id, height=4))
                 return self._room_list(response_id)
             if key == "chatnow":
                 return self._chat_now()
@@ -938,17 +947,28 @@ class Link:
                 return self._stream(windows.close("site")) + self._stream(windows.page("site", site.title, text, (), response_id))
         if key == "welcome":
             return self._stream(windows.close(key)) + self._stream(self._welcome(response_id), secret=True)
-        page = b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id))
+        page = b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id, self._works))
         return page + self._enter(chat.SLINGO) if key == "slingo" and not self.me.kids else page
 
     def _welcome(self, response_id: bytes) -> bytes:
         new = sum(new for _, new in self.forum.counts(self.name, sorted(self.hub.denied(self.name))).values())
-        return welcome.window(self.name, self._works, self.post.unread(self.name), self.me.soon(1), new, not self.me.kids, response_id)
+        return welcome.window(self.name, self._works, self.post.unread(self.name), self.me.soon(1), new, self.me.kids, response_id)
 
     def _works(self, keyword: str) -> bool:
-        """Whether it opens something else than "web sites are turned off"."""
-        found = sites.directory.load()
-        return keyword in (*OWN_PAGES, *OWN_WINDOWS, *pages.keywords(), "memberdirectory") or self.web.mode != web.OFF and self._known(keyword)
+        """Whether this member can open it: a keyword, or the address of a web site."""
+        found, year = sites.directory.load(), self.web.mode not in (web.OFF, web.LIVE)
+        if keyword.startswith("http://"):
+            return year and found.for_kids(urlsplit(keyword).hostname) if self.me.kids else self.web.mode != web.OFF
+        key = sites.key(keyword)
+        key = pages.ALIASES.get(key, key)
+        if self.me.kids and (key in NOT_FOR_KIDS or self.forum.find(key)):
+            return False
+        if key in (*OWN_PAGES, *OWN_WINDOWS, *CHAT_LIST, *pages.keywords(), "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock"):
+            return True
+        if self.me.kids:
+            return year and (key in found.names and found.names[key].key in sites.FOR_KIDS
+                             or key in found.sites and found.for_kids(urlsplit(found.sites[key].address).hostname))
+        return self.web.mode != web.OFF and self._known(key)
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
@@ -1132,8 +1152,10 @@ def main():
     parser.add_argument("--boards", type=Path, default=boards.FILE, help="file for the message boards")
     parser.add_argument("--internet-mail", type=Path, default=internet.FILE, metavar="FILE",
                         help="settings for mail to and from the internet; off without this file (see internet.py)")
-    parser.add_argument("--web", type=web.mode, default=web.OFF, metavar="MODE",
-                        help="web pages for members: off (default), live, or a year from 1996 on for saved pages")
+    parser.add_argument("--web", type=web.mode, default=web.DEFAULT, metavar="MODE",
+                        help=f"web pages for members: a year from 1996 on for saved pages (default: {web.DEFAULT}), live, or off")
+    parser.add_argument("--web-pages", type=Path, default=web.FOLDER, metavar="FOLDER",
+                        help="where saved pages are kept once fetched, up to 500 MB")
     parser.add_argument("--bot", nargs="?", const=bot.NAME, metavar="NAME",
                         help=f"a chat bot who is always online for instant messages (default name: {bot.NAME})")
     parser.add_argument("--cert", type=Path, help="certificate file: accept only encrypted connections")
@@ -1154,7 +1176,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     with Server((args.host, args.port), args.log, tls, members, oscar.Hub(args.buddies),
-                post, web.Web(args.web), myaol.Favorites(myaol.FILE), boards.Boards(args.boards)) as server:
+                post, web.Web(args.web, args.web_pages), myaol.Favorites(myaol.FILE), boards.Boards(args.boards)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
         if args.bot:
             server.hub.bot = bot.Bot(server.hub, args.bot, bot.KEY_FILE if tls else None, key_of=post.get_key)
@@ -1162,6 +1184,8 @@ def main():
         if post.internet:
             print("mail to and from the internet is on", flush=True)
             post.internet.start()
+        print({web.OFF: "web pages are off", web.LIVE: "web pages: today's web"}.get(args.web, f"web pages: from {args.web}, saved by the Internet Archive")
+              + ("" if args.web == web.OFF else ". Sites see this server's address; --web off turns them off"), flush=True)
         if args.log:
             print(f"logging members' activity to {args.log}", flush=True)
         try:

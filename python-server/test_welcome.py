@@ -2,6 +2,7 @@ import re
 import struct
 import unittest
 
+import art
 import fdo
 import pages
 import server
@@ -18,30 +19,38 @@ def shown(**more):
 
 
 class WelcomeTest(unittest.TestCase):
+    def test_every_button_has_a_page_number(self):
+        for kids in (False, True):
+            sent = [fdo.decode(d)[1][1][2:] for k, d in fdo.decode(shown(kids=kids)) if k == windows.SELECT_ACTION]
+            self.assertEqual(len(sent), 4)
+            for number in sent:
+                self.assertIn(int.from_bytes(number, "big"), [windows.number(k) for k in [*pages.targets(), *welcome.keywords()]])
+
     def test_every_picture_can_be_sent(self):
-        asked = {data for kind, data in fdo.decode(shown()) + fdo.decode(shown(mail=True)) if kind == welcome.ART}
-        self.assertEqual(asked, {number for number, _ in welcome._pictures().values()})
-        self.assertEqual(len(asked), len(welcome._pictures()))
-        for name, (number, _) in welcome._pictures().items():
-            atoms = welcome.art(number)
-            data = b"".join(part for atom in atoms for kind, part in fdo.decode(atom) if kind == welcome.ART_DATA)
-            gif = (welcome.PICTURES / f"{name}.gif").read_bytes()
+        heads = [windows.page(key, "x", "x") for key in windows.PICTURES]
+        asked = {data for window in (shown(), shown(mail=True), shown(kids=True), *heads) for kind, data in fdo.decode(window) if kind == art.ART}
+        self.assertEqual(asked, {number for number, _ in art.pictures().values()})
+        self.assertEqual(len(asked), len(art.pictures()))
+        for name, (number, _) in art.pictures().items():
+            atoms = art.answer(number)
+            data = b"".join(part for atom in atoms for kind, part in fdo.decode(atom) if kind == art.ART_DATA)
+            gif = (art.PICTURES / f"{name}.gif").read_bytes()
             self.assertEqual(data[40:], gif)
             self.assertEqual(struct.unpack_from("<I", data, 6)[0], len(data) - 4)
             self.assertEqual(struct.unpack_from("<I", data, 22)[0], len(gif))
-        self.assertEqual(welcome.art(b"\1\0\0\1"), [])
-        self.assertEqual(welcome.art(welcome.picture("no such file")), [])
+        self.assertEqual(art.answer(b"\1\0\0\1"), [])
+        self.assertEqual(art.answer(art.picture("no such file")), [])
 
     def test_server_sends_pictures_and_refuses_unknown_ones(self):
         a = fdo.atom
         ask = lambda n, number: a((0, 60), bytes([0, 0, 0, n])) + a((27, 2), number)
-        body = a((27, 0)) + ask(1, welcome.picture("mail")) + ask(2, b"\1\0\0\1") + a((27, 4))
+        body = a((27, 0)) + ask(1, art.picture("mail")) + ask(2, b"\1\0\0\1") + a((27, 4))
         kinds = {1: [], 2: []}
-        for stream in windows.art_answers(fdo.decode(body), welcome.art):
+        for stream in windows.art_answers(fdo.decode(body), art.answer):
             atoms = fdo.decode(stream)
             request = next(data for kind, data in atoms if kind == windows.ART_REQUEST)
             kinds[request[-1]] += [kind for kind, _ in atoms if kind[0] == 27]
-        self.assertEqual((kinds[1][0], kinds[1][-1], kinds[2]), (welcome.ART_SIZE, welcome.ART_END, [windows.NO_SIZE, windows.NO_ART]))
+        self.assertEqual((kinds[1][0], kinds[1][-1], kinds[2]), (art.ART_SIZE, art.ART_END, [windows.NO_SIZE, windows.NO_ART]))
         self.assertTrue(frames(signed_on().feed(client(17, p3.DATA, b"fh\0\0" + body))))
 
     def test_everything_leads_somewhere(self):
@@ -56,7 +65,7 @@ class WelcomeTest(unittest.TestCase):
         self.assertIn(b"&lt;b&gt;", shown(soon=[("Today", "<b>")]))
         self.assertIn(b"3 messages", shown(boards=3))
         self.assertIn(b"1 message<", shown(boards=1))
-        self.assertNotIn(welcome.picture("chat"), shown(chat=False))
+        self.assertNotIn(art.picture("chat"), shown(kids=True))
 
 
 if __name__ == "__main__":

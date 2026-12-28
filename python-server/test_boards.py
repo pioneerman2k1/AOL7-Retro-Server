@@ -151,24 +151,24 @@ class WindowTests(unittest.TestCase):
 
     def test_from_the_keyword_to_an_answer(self):
         ann, bob = self.join("Ann"), self.join("Bob Bee")
-        self.assertIn(b"Games (0 topics)", ann._open("message boards"))
-        self.assertIn(b"no messages on this board yet", ann._open("Games Board"))
-        self.assertIn(b"can read them", self.ask(ann, boards.WRITE, GAMES))
+        self.assertIn(b"Games\t0", ann._open("message boards"))
+        self.assertIn(b"no posts on this board yet", ann._open("Games Board"))
+        self.assertIn(b"can read it until", self.ask(ann, boards.WRITE, GAMES))
         got = self.write(ann, "Who plays?\r\nI do.", "Chess")
         self.assertIn(b"Message 1 of 1\r\n\r\nWho plays?\r\nI do.", got)
         self.assertIn(windows.close("write"), got)
         self.assertEqual(len(self.forum.topics("")), 1)
         self.write(ann, "Who plays?", "Chess")  # a second click on Post
         self.assertEqual(len(self.forum.topics("")), 1)
-        self.assertIn(b"Games (1 topic, 1 new)", bob._open("boards"))
-        self.assertIn(b"Chess (Games, 1 message, 1 new) Ann", self.ask(bob, boards.FIND_NEW))
+        self.assertIn(b"Games (1 new)\t1", bob._open("boards"))
+        self.assertIn(b"Games: Chess (1 new)\t1", self.ask(bob, boards.FIND_NEW))
         topic = self.forum.topics("")[0].number
         got = self.ask(bob, boards.READ, topic)
         self.assertIn(b"From: Ann", got)
-        self.assertNotIn(b"\6Delete", got)
-        self.assertNotIn(b"Subject:", self.ask(bob, boards.REPLY, topic))
+        self.assertNotIn(b"  Delete  ", got)
+        self.assertNotIn(b"Enter Subject:", self.ask(bob, boards.REPLY, topic))
         self.assertIn(b"Message 2 of 2", self.write(bob, "Me too"))
-        self.assertIn(b"no new messages", self.ask(bob, boards.FIND_NEW))
+        self.assertIn(b"no new posts", self.ask(bob, boards.FIND_NEW))
         self.assertIn(b"Me too", self.ask(ann, boards.READ, topic))
 
     def test_long_message_in_pieces(self):
@@ -193,7 +193,7 @@ class WindowTests(unittest.TestCase):
         ann, bob = self.join("Ann"), self.join("Bob")
         number = self.forum.post("Ann", "games", 0, "Chess", "a")
         self.assertIn(b"cannot be deleted", self.ask(bob, boards.DELETE_NOW, number))
-        self.assertIn(b"\6Delete", self.ask(ann, boards.READ, self.forum.message(number).topic))
+        self.assertIn(b"  Delete  ", self.ask(ann, boards.READ, self.forum.message(number).topic))
         self.assertIn(b"cannot be undone", self.ask(ann, boards.DELETE, number))
         self.assertTrue(self.forum.message(number))
         self.assertIn(b"was deleted", self.ask(ann, boards.DELETE_NOW, number))
@@ -235,11 +235,22 @@ class WindowTests(unittest.TestCase):
         cat = self.join("Cat")
         first, second = self.ask(cat, boards.TOPICS, GAMES), self.ask(cat, boards.TOPICS, GAMES, 1)
         self.assertIn(b"Topic 27", first)
-        self.assertIn(b"\6Older", first)
+        self.assertIn(b"\6More", first)
         self.assertNotIn(b"Topic 02", first)
         self.assertIn(b"Topic 02", second)
         self.assertIn(b"\6Newer", second)
-        self.assertNotIn(b"\6Older", second)
+        self.assertNotIn(b"\6More", second)
+
+    def test_buttons_open_the_chosen_line(self):
+        for n in range(2):
+            self.forum.post("Ann", "games", 0, "Same title", f"text {n}")
+        bob = self.join("Bob Bee")
+        press = lambda words: self.in_order(bob._token(boards.OPEN, body := fdo.stream(fdo.atom(fdo.DE_DATA, words)), b"\0\0" + body))
+        bob._open("boards")
+        self.assertIn(b"Same title (1 new) (2)\t1", press(b"Games (2 new)\t2"))
+        self.assertIn(b"text 1", press(b"Same title (1 new)\t1"))
+        self.assertIn(b"text 0", press(b"Same title (1 new) (2)\t1"))
+        self.assertNotIn(b"text", press(b"something else"))
 
     def test_requests_are_short_enough(self):
         for what in range(10):

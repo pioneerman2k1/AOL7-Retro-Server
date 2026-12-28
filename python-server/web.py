@@ -6,9 +6,11 @@ inside AOL's main connection (see tunnel.py). It fetches pages with today's encr
 returns them as plain http. Only public addresses can be reached, never the network the
 server is in.
 """
+import hashlib
 import html
 import http.client
 import ipaddress
+import os
 import re
 import socket
 import ssl
@@ -17,6 +19,7 @@ import time
 import zlib
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import ads
@@ -27,6 +30,7 @@ import sites
 import tunnel
 
 OFF, LIVE = "off", "live"         # or a year: pages as the Internet Archive saved them then
+DEFAULT = "2001"                  # when the server is started without --web
 ARCHIVE = "web.archive.org"
 START = "http://start.test/"      # answered here; .test never exists on the internet
 OWN = ("absync.aol.com", "sa.payment.aol.com")  # AOL calls these by itself (address book, payments): never passed on
@@ -45,6 +49,8 @@ MAX_REQUEST = 1 << 20
 MAX_PAGE = 4 << 20
 MAX_REDIRECTS = 6
 MAX_KEPT = 64 << 20               # bytes of saved pages kept in memory: the Internet Archive refuses those who ask too often
+MAX_ON_DISK = 500 << 20           # bytes of them on disk
+FOLDER = Path(__file__).with_name("webpages")
 MAX_DATES = 10000
 ARCHIVE_LINKS = 4                 # connections to the Internet Archive, kept open: it refuses those who open many
 ARCHIVE_WAITS = (0, 2, 5, 10)     # seconds before each try to reach it
@@ -194,11 +200,75 @@ class Archive:
             self.free.release()
 
 
+class Shelf:
+    """Saved pages on disk, so that they are fetched only once, also after a restart. The files do not tell who opened a
+    page, and only the day it was fetched. A page of another year is another file. Without a folder, nothing is saved."""
+
+    def __init__(self, folder: Path = None, most: int = MAX_ON_DISK):
+        self.folder, self.most, self.lock, self.size = folder, most, threading.Lock(), 0
+        if folder:
+            folder.mkdir(parents=True, exist_ok=True)
+            for left in folder.glob("*.tmp"):
+                left.unlink(missing_ok=True)
+            self.size = sum(size for _, size, _ in self._files())
+
+    def _files(self) -> list:
+        found = []
+        for path in self.folder.glob("*.page"):
+            try:
+                found.append(((state := path.stat()).st_mtime, state.st_size, path))
+            except OSError:
+                pass  # just removed
+        return found
+
+    def _path(self, mode: str, url: str) -> Path:
+        return self.folder / (hashlib.sha256(f"{mode} {url}".encode("utf-8", "replace")).hexdigest()[:40] + ".page")
+
+    def get(self, mode: str, url: str) -> bytes:
+        """What was sent for this address, or b""."""
+        if not self.folder:
+            return b""
+        try:
+            packed = self._path(mode, url).read_bytes()
+            return zlib.decompress(packed)
+        except (OSError, zlib.error):
+            return b""
+
+    def put(self, mode: str, url: str, answer: bytes):
+        if not self.folder:
+            return
+        path, packed = self._path(mode, url), zlib.compress(answer)
+        with self.lock:
+            try:
+                before = path.stat().st_size if path.exists() else 0
+                fresh = path.with_suffix(".tmp")
+                fresh.write_bytes(packed)
+                day = int(time.time()) // 86400 * 86400
+                os.utime(fresh, (day, day))
+                os.replace(fresh, path)
+                self.size += len(packed) - before
+                if self.size > self.most:
+                    self._make_room()
+            except OSError:
+                pass  # a full disk or a file in use: the page is shown all the same
+
+    def _make_room(self):
+        """Remove the oldest pages until a tenth is free."""
+        files = sorted(self._files(), key=lambda f: f[:2])
+        self.size = sum(size for _, size, _ in files)
+        for _, size, path in files:
+            if self.size <= self.most * 9 // 10:
+                break
+            path.unlink(missing_ok=True)
+            self.size -= size
+
+
 class Web:
     """Fetches pages. Used by all connections at once."""
 
-    def __init__(self, mode: str = OFF):
+    def __init__(self, mode: str = OFF, folder: Path = None):
         self.mode = mode
+        self.shelf = Shelf(folder if mode not in (OFF, LIVE) else None)
         self.archive = Archive()
         self.plain = {}  # host without working https -> when to try again
         self.workers = ThreadPoolExecutor(WORKERS, "web")
@@ -277,10 +347,15 @@ class Web:
                 if url in self.kept:
                     self.kept.move_to_end(url)
                     return self.kept[url]
+            if answer := self.shelf.get(self.mode, url):
+                self._keep(url, answer)
+                return answer
             get = self._ad if ads.is_ad(url) else self._script if urlsplit(url).path.lower().endswith(".js") else self._saved
             answer = get(method, url, headers, deadline)
             if answer.startswith((b"HTTP/1.0 200", b"HTTP/1.0 302")) and b"\r\ncache-control: no-cache" not in answer[:300]:
                 self._keep(url, answer)
+                if answer.startswith(b"HTTP/1.0 200"):  # where another page forwards to depends on dates that are only in memory
+                    self.shelf.put(self.mode, url, answer)
             return answer
         status, reason, got, data = self._load(method, url, headers, body, deadline)
         if where := got.get("location"):
@@ -549,13 +624,17 @@ def about(mode: str) -> str:
     return f"These sites open as the Internet Archive saved them around {mode}. Some pages and pictures are missing."
 
 
+PRIVACY = "Whoever runs this server can see which pages you open."
+
+
 def start_page(mode: str) -> bytes:
     links = (("frogfind.com", "search, made for old browsers"), ("68k.news", "news, made for old browsers")) if mode == LIVE else (
         ("www.aol.com", ""), ("www.yahoo.com", ""), ("www.google.com", ""))
+    told = about(mode) if mode == OFF else f"{about(mode)} {PRIVACY}"
     items = "" if mode == OFF else "<ul>" + "".join(f"<li>{sites.link(f'http://{site}/', site)} {what}</li>" for site, what in links) + "</ul>"
     channels = " | ".join(sites.link(START + c.key, c.title) for c in sites.directory.load().channels)
     return sites.page("The Web", f"<p>Type an address at the top of the AOL window, or choose a channel.</p><p>{channels}</p>"
-                                 f"<p>{html.escape(about(mode))}</p>{items}")
+                                 f"<p>{html.escape(told)}</p>{items}")
 
 
 class Visit:

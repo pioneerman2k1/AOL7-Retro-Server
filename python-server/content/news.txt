@@ -1,7 +1,14 @@
 AOL News
-Today's top stories:
-
+*From the fall of 2001*
 {headlines}
 
-Click a story to read it.
-{buttons: aolreturns, privatemail, keywordsback, ownserver}
+*From this server*
+  • [AOL 7.0 Signs On Again|aolreturns]
+  • [Private Mail on Windows 98|privatemail]
+  • [Hundreds of Keywords Are Back|keywordsback]
+  • [Run Your Own AOL|ownserver]
+
+*The front pages of 2001*
+  • [CNN|http://www.cnn.com/]  • [BBC News|http://news.bbc.co.uk/]  • [USA Today|http://www.usatoday.com/]
+  • [ESPN|http://espn.go.com/]  • [The Weather Channel|http://www.weather.com/]
+{buttons: aol7launch, aol7record, radioaol, britney, aoleurope}

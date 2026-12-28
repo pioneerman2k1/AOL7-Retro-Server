@@ -11,6 +11,7 @@ AOL has windows of its own for this (forms 2000bd, 200726, 200065), but they nee
 had, so the ones here are the server's, with the same words.
 """
 import argparse
+import html
 import re
 import sqlite3
 import threading
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import fdo
+import layout
 import sites
 import windows
 from accounts import key
@@ -29,12 +31,18 @@ MAX_TITLE, MAX_TEXT = 60, 2000  # characters
 PER_PAGE = 25                   # topics in one window
 MOST_AT_ONCE, WINDOW = 10, 600  # messages a member can write in so many seconds
 MOST_IN_TOPIC, MOST_PER_MEMBER = 500, 2000
-BOARD, POST = b"zB", b"zW"      # our own tokens: a button or line of these windows, and "Post"
+BOARD, POST, OPEN = b"zB", b"zW", b"zD"  # our own tokens: a button or line of these windows, "Post", and a button that opens the chosen line
 BOARDS, TOPICS, READ, MESSAGE, WRITE, REPLY, DELETE, DELETE_NOW, FIND_NEW, MARK_READ = range(10)  # what BOARD asks for
 PAGED = (BOARDS, TOPICS, WRITE, FIND_NEW, MARK_READ)  # these have the number of a board and a page, the others that of a topic or message
 LAST_PAGE = 255
 TITLE_TAG, TEXT_TAG = b"\2\0", b"\2\1"
-KEPT = "Messages stay on this server until they are deleted. All members and the owner of the server can read them."
+LIST_TAG = b"\1"
+COLUMN_AT = b"\x32"               # where the second column of a list starts, in characters
+MAX_SHOWN = 64                   # characters of a line in a list
+PAPER, VIOLET = "e8ecd8", "6666cc"
+BUTTON, SMALL_BUTTON = (VIOLET, "ffffff", "9999ff", windows.BOLD), (VIOLET, "ffffff", "9999ff", windows.SMALL)
+BAR = [("HELP", 42, windows.OPEN_PAGE + windows.number("help").to_bytes(2, "big"))]
+KEPT = "Members and the server's owner can read it until it is deleted."
 
 
 class Refused(Exception):
@@ -245,32 +253,79 @@ def read_post(body: bytes) -> tuple:
     return tuple(fields.get(int.from_bytes(t, "big"), "") for t in (TITLE_TAG, TEXT_TAG))
 
 
+def _board(key: str, title: str, about: str, heads: tuple, lines: list, buttons: list, bar: list, response_id: bytes) -> bytes:
+    """A window like those of AOL 7.0's message boards (a screenshot of September 2001 exists): two columns, violet buttons
+    and a violet bar. ``lines``: (text, number, request). ``buttons`` and ``bar``: (label, width, request); without a
+    request the button opens the line that is chosen."""
+    a, act = fdo.atom, windows.ask
+    open_line = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, OPEN), a(windows.CONTEXT_TAG, LIST_TAG), a(windows.GET_DATA),
+                           a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    label = lambda text, x, y, width: [a(windows.START_SIBLING, bytes([windows.LABEL]) + text.encode()), *layout.place(x, y, width, 16), a(windows.FONT, windows.BOLD)]
+    shown = {}
+    for text, number, request in lines:
+        line, same = f"{text[:MAX_SHOWN]}\t{number}", 1
+        while line in shown:  # AOL tells only the words of the chosen line
+            same += 1
+            line = f"{text[:MAX_SHOWN - 5]} ({same})\t{number}"
+        shown[line] = request
+    listed = windows.choices(list(shown.items()), 60, 14)
+    atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
+    atoms += [*layout.window(key, title, 562, 330, PAPER), *layout.text(html.escape(about, quote=False), 6, 5, 550, 34, first=True)]
+    band = [a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, layout.FREE),
+            *layout.place(0, 310, 562, 20, VIOLET), a(layout.EXACT_SIZE, b"\1"), a(layout.EXACT_PLACES, b"\1")]
+    x = 40
+    for i, (text, width, request) in enumerate(bar):
+        made = layout.button(text, act(request), x, 312, width, 16, SMALL_BUTTON)
+        band += made if i else [a(windows.START_OBJECT, bytes([windows.BUTTON]) + text.encode()), *made[1:]]
+        x += width + 10
+    if lines or buttons:
+        atoms += [*label(heads[0], 12, 42, 200), *label(heads[1], 412, 42, 130), a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.TAG, LIST_TAG), a(windows.TABS, COLUMN_AT), *layout.place(12, 60, 538, 206),
+                  a(windows.FONT, windows.SMALL), *listed[2:]]
+    x = 16
+    for text, width, request in buttons:
+        atoms += layout.button(text, act(request) if request else open_line, x, 277, width, 22, BUTTON)
+        x += width + 22
+    return fdo.stream(*atoms, *band, a(windows.END_OBJECT), a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))
+
+
+def lines_of(window: bytes) -> dict:
+    """{words of a line: its request} of a window from here, for the buttons that open the chosen line."""
+    found, line = {}, ""
+    for kind, data in fdo.decode(window):
+        if kind in (windows.START_OBJECT, windows.START_SIBLING):
+            line = data[1:].decode("latin-1") if data[:1] == bytes([windows.BUTTON]) and b"\t" in data else ""
+        elif kind == windows.SELECT_ACTION and line:
+            found[" ".join(line.split())] = fdo.decode(data)[-1][1]
+    return found
+
+
 def boards_window(boards: list, counts: dict, response_id: bytes = b"") -> bytes:
     lines = []
     for board in boards:
         topics, new = counts.get(board.key, (0, 0))
-        lines.append((f"{board.title} ({_count(topics, 'topic')}{f', {new} new' if new else ''})", ask(TOPICS, windows.number(board.key))))
-    text = "Double-click a board to see its topics. Find New lists the topics with messages you have not read." if lines else "This server has no message boards."
-    return windows.page("boards", "Message Boards", text, [("Find New", ask(FIND_NEW))] if lines else [], response_id, height=3, lines=lines)
+        lines.append((board.title + (f" ({new} new)" if new else ""), topics, ask(TOPICS, windows.number(board.key))))
+    about = "Talk about anything here. Choose a board to see its subjects. Find New lists the subjects with posts you have not read." if lines else "This server has no message boards."
+    return _board("boards", "Message Boards", about, ("Boards", "Subjects"), lines,
+                  [("List Subjects", 112, b""), ("Find New", 84, ask(FIND_NEW))] if lines else [], BAR, response_id)
 
 
 def topics_window(board, topics: list, page: int, titles: dict, response_id: bytes = b"") -> bytes:
     """The topics of a board, or those with new messages on all boards if ``board`` is None."""
     more, topics = len(topics) > PER_PAGE, topics[:PER_PAGE]
-    lines = [(f"{t.title} ({titles[t.board] + ', ' if not board else ''}{_count(t.messages, 'message')}{f', {t.new} new' if t.new else ''}) {t.name}, {_day(t.written)}",
-              ask(READ, t.number)) for t in topics]
+    lines = [((f"{titles[t.board]}: " if not board else "") + t.title + (f" ({t.new} new)" if t.new else ""), t.messages, ask(READ, t.number)) for t in topics]
     what, number = (TOPICS, windows.number(board.key)) if board else (FIND_NEW, 0)
-    text = f"{board.about}\n\n" if board and board.about else ""
-    text += ("Double-click a topic to read it." if topics else "There are no messages on this board yet." if board else "There are no new messages.")
-    buttons = [("Add Message", ask(WRITE, number))] if board else []
+    about = (board.about if board else "") or "Subjects with posts you have not read, on all boards."
+    if not topics:
+        about = f"{board.about.rstrip('.') + '. ' if board.about else ''}There are no posts on this board yet." if board else "There are no new posts."
+    buttons = [("Read Post", 84, b"")] if topics else []
     if page:
-        buttons.append(("Newer", ask(what, number, page - 1)))
+        buttons.append(("Newer", 58, ask(what, number, page - 1)))
     if more and page < LAST_PAGE:
-        buttons.append(("Older", ask(what, number, page + 1)))
-    if any(t.new for t in topics):
-        buttons.append(("Mark All Read", ask(MARK_READ, number)))
-    buttons.append(("All Boards", ask(BOARDS)))
-    return windows.page("board", f"{board.title} Board" if board else "New Messages", text, buttons, response_id, height=4, lines=lines)
+        buttons.append(("More", 54, ask(what, number, page + 1)))
+    if board:
+        buttons.append(("Create Subject", 116, ask(WRITE, number)))
+    bar = [("ALL BOARDS", 74, ask(BOARDS)), *([("MARK ALL READ", 88, ask(MARK_READ, number))] if any(t.new for t in topics) else []), *BAR]
+    return _board("board", f"{board.title} Board" if board else "New Posts", about, ("Subjects", "Postings"), lines, buttons, bar, response_id)
 
 
 def message_window(message: Message, numbers: list, mine: bool) -> bytes:
@@ -282,28 +337,30 @@ def message_window(message: Message, numbers: list, mine: bool) -> bytes:
     buttons.append(("Reply", ask(REPLY, message.topic)))
     if mine:
         buttons.append(("Delete", ask(DELETE, message.number)))
-    return windows.page("message", message.title, text, [*buttons, ("Topics", ask(TOPICS, windows.number(message.board)))], height=14)
+    return windows.page("message", message.title, text, [*buttons, ("Subjects", ask(TOPICS, windows.number(message.board)))], height=14)
 
 
 def write_window(to: str, title: str = "") -> bytes:
-    """For a new topic on the board ``to``, or an answer in the topic ``title``."""
+    """For a new topic on the board ``to``, or an answer in the topic ``title``. The words are those of AOL's own form 200065."""
     a, yes = fdo.atom, b"\1"
     collect = [a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, POST)]
     for tag in (TEXT_TAG,) if title else (TITLE_TAG, TEXT_TAG):
         collect += [a(windows.CONTEXT_TAG, tag), a(windows.GET_DATA), a(windows.END_CONTEXT)]
-    head = windows.text_bytes(f"Post to: {to}{' - ' + title if title else ''}\n{KEPT}")
+    sibling = lambda kind, text="": a(windows.START_SIBLING, bytes([kind]) + windows.text_bytes(text))
     atoms = [a(windows.PRESET_GID, windows.window_id("write")),
              a(windows.START_OBJECT, bytes([windows.WINDOW]) + (b"Reply" if title else b"Add A Message")),
-             a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
-             a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([56, 4]))]
-    atoms += [a(windows.APPEND, head[i:i + windows.TEXT_CHUNK]) for i in range(0, len(head), windows.TEXT_CHUNK)] + [a(windows.END_DATA)]
-    if not title:
-        atoms += [a(windows.START_SIBLING, bytes([windows.EDIT]) + b"Subject:"), a(windows.TAG, TITLE_TAG),
+             a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER), windows.color(windows.FACE, windows.CREAM),
+             a(windows.START_OBJECT, bytes([windows.LABEL]) + windows.text_bytes(f"Post To:  {to}")), a(windows.FONT, windows.BOLD)]
+    if title:
+        atoms += [sibling(windows.LABEL, f"Subject:  {title}"), a(windows.FONT, windows.SMALL_BOLD)]
+    else:
+        atoms += [sibling(windows.EDIT, "Enter Subject:"), a(windows.TAG, TITLE_TAG),
                   a(windows.SIZE, bytes([46, 1]) + MAX_TITLE.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"), a(windows.WRITABLE, yes)]
-    atoms += [a(windows.START_SIBLING, bytes([windows.EDIT])), a(windows.TAG, TEXT_TAG),
+    atoms += [sibling(windows.EDIT, "Enter Text:"), a(windows.TAG, TEXT_TAG),
               a(windows.SIZE, bytes([56, 9]) + MAX_TEXT.to_bytes(2, "big")), a(windows.WRITABLE, yes),
-              a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Post"),
-              a(windows.SELECT_ACTION, fdo.stream(*collect, a(windows.END_EXTRACT), a(windows.SEND_BUFFER))), a(windows.END_OBJECT)]
+              sibling(windows.BUTTON, "    Post    "), *windows.colors(),
+              a(windows.SELECT_ACTION, fdo.stream(*collect, a(windows.END_EXTRACT), a(windows.SEND_BUFFER))),
+              sibling(windows.LABEL, KEPT), a(windows.FONT, windows.SMALL), a(windows.END_OBJECT)]
     return fdo.stream(*atoms, a(windows.CONTEXT_TAG, TEXT_TAG if title else TITLE_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),
                       a(windows.UPDATE), a(fdo.WAIT_OFF))
 

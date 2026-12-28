@@ -11,6 +11,7 @@ import pages
 import mail
 import sites
 import web
+import welcome
 import windows
 from test_server import frames, signed_on
 from test_web import get
@@ -166,7 +167,41 @@ class OpenTests(unittest.TestCase):
 
 
 
+def shown(streams) -> str:
+    """The words of a window: AOL gets them in pieces."""
+    return b"".join(d for stream in streams for k, d in fdo.decode(stream) if k == windows.APPEND).decode("latin-1")
+
+
 class ContentTests(unittest.TestCase):
+    def test_links_in_pages(self):
+        made = pages.as_html("[Cats & dogs|kids] [CNN|http://www.cnn.com/] *bold* *NSYNC\n  x")
+        self.assertIn('<A HREF="aol://1722:kids">Cats &amp; dogs</A> <A HREF="http://www.cnn.com/">CNN</A> <B>bold</B> *NSYNC<BR>&nbsp;&nbsp;x', made)
+        made = pages.as_html("One. [CNN|http://www.cnn.com/]\n\n*Chat*\n[Rooms|chat]\n\n*Sites*\n  \u2022 [CNN|http://www.cnn.com/]", lambda target: False)
+        self.assertIn(">One.<BR><BR><B>Chat</B><BR>Rooms&nbsp;<", made)
+        self.assertIn("<B>Oct. 22</B><BR><BR>Text&nbsp;<", pages.as_html("*Oct. 22*\n\nText\n\n[Read it|http://www.cnn.com/]", lambda target: False))
+
+    def test_kids_are_offered_only_what_they_can_open(self):
+        link = signed_on()
+        link.web, link.me.kids = web.Web("2001"), True
+        for target, works in (("kids", True), ("learning", True), ("news", True), ("calendar", True), ("nick", True), ("http://www.nick.com/", True), ("chat", False),
+                              ("boards", False), ("quotes", False), ("ebay", False), ("internet", False), ("http://www.cnn.com/", False)):
+            self.assertEqual(link._works(target), works, target)
+        welcome_window = shown([welcome.window("Ann", link._works, False, [], 3, True)])
+        self.assertNotIn("  chat", pages.load("help", "Ann", link._works)[2])
+        for word, there in (("1722:chat", False), ("New on the boards", False), ("1722:quotes", False), ("1722:learning", True)):
+            self.assertEqual(word in welcome_window, there, word)
+        link.web = web.Web(web.LIVE)
+        self.assertFalse(link._works("kids"))
+        self.assertTrue(link._works("news"))
+        link.me.kids = False
+        for target in ("chat", "boards", "quotes", "http://www.cnn.com/"):
+            self.assertTrue(link._works(target), target)
+        link.web = web.Web(web.OFF)
+        self.assertFalse(link._works("quotes"))
+        for name in pages.keywords():
+            for target in pages.re.findall(r"\[[^\]|\n]+\|([^\]\n]+)\]", pages.load(name, "Ann")[2]):
+                self.assertTrue(target.startswith("http://") or signed_on()._known(target), f"{name}: {target}")
+
     def test_buttons_lead_to_pages(self):
         for name in pages.keywords():
             _, title, text = pages.load(name, "Test User")
@@ -176,10 +211,9 @@ class ContentTests(unittest.TestCase):
                     self.assertIn(k, [*pages.keywords(), *pages.ELSEWHERE, *sites.directory.load().sites], name)
 
     def test_news_has_buttons_with_titles_and_headlines_are_shown(self):
-        page = b"".join(pages.open_page("news", "Test User"))
         for title in map(pages.title_of, pages.stories()):
-            self.assertIn(title.encode(), page)
-            self.assertIn(title.encode(), b"".join(pages.open_page("welcome", "Test User")))
+            self.assertIn(title, shown(pages.open_page("news", "Test User")))
+            self.assertIn(title, shown(pages.open_page("welcome", "Test User")))
         self.assertNotIn(b"{", b"".join(b"".join(pages.open_page(k, "Test User")) for k in pages.keywords()))
 
     def test_limit_of_an_account(self):

@@ -1,5 +1,22 @@
-Live Events
-No event is planned at the moment.
+AOL Live
+Members chatted with stars and newsmakers at AOL Keyword: Live. These guests really were announced there:
 
-The chat rooms are always open. Chat Now takes you to a room with people in it.
+*2001*
+  • June 18, 8:00 PM - BBMak, on their single and their tour with *NSYNC
+  • July 26, 4:00 PM - Jackie Chan, on "Rush Hour 2"
+  • December 13, 7:30 PM - the final group of "Popstars 2"
+  • December 17, 7:00 PM - Quincy Jones, on his musical biography "Q"
+  • December 20, 7:00 PM - Santa Claus
+  • December 20, 9:30 PM - Jim Carrey, on "The Majestic"
+
+*2002*
+  • January 14 - Lance Armstrong, on the Olympic Torch Relay
+  • January 31, 8:30 PM - Arnold Schwarzenegger, on "Collateral Damage"
+  • February 7, 7:00 PM - Frankie Muniz and Amanda Bynes, on "Big Fat Liar"
+  • February 17, 6:30 PM - Jamie Kennedy
+  • February 18, 7:30 PM - Alexis Denisof and J. August Richards of "Angel"
+
+All times are Eastern. [See the AOL Live page of 2001|http://www.aollive.aol.com/]
+
+No event is planned on this server at the moment, but the chat rooms are always open.
 {buttons: chatnow, chat, boards, calendar}

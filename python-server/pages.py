@@ -2,8 +2,10 @@
 
 Files are read on every request, so edits show up without a restart. {name}, {keywords} and
 {headlines} (the titles of the stories that news.txt has buttons for) are filled in. A line
-{buttons: one, two} chooses the pages or web sites that get a button.
+{buttons: one, two} chooses the pages or web sites that get a button. [words|keyword] and [words|http://address] are links,
+and *words* are bold.
 """
+import html
 import re
 from pathlib import Path
 
@@ -12,8 +14,8 @@ import windows
 
 FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
-MAX_LABEL = 10  # longer keywords get no button of their own accord
-UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen")  # shown in place of another page
+MAX_LABEL = 10  # pages with longer keywords get no button of their own accord
+UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen", "welcomekids")  # shown in place of another page
 ALIASES = {"friend": "signonafriend", "live": "aollive", "liveevents": "aollive", "groups": "boards", "teens": "seventeen", "teen": "seventeen",
            "reminder": "calendar", "reminders": "calendar", "giftreminder": "calendar", "bill": "billing", "tos": "conditions", "rules": "conditions", "guide": "guides",
            "blockmail": "mailcontrols", "ftp": "tucows", "wedding": "theknot",
@@ -105,9 +107,9 @@ def keywords() -> list:
     return sorted(path.stem for path in FOLDER.glob("*.txt"))
 
 
-def listing() -> str:
-    """The keywords that are not web sites, one per line. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail controls", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
+def listing(works=lambda target: True) -> str:
+    """The keywords that are not web sites, one per line, as far as they work for this member. The chat rooms have no page."""
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail controls", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
 
 
 def chosen(text: str) -> list:
@@ -130,7 +132,8 @@ def label(key: str) -> str:
         return ELSEWHERE[key]
     if key not in keywords():
         return sites.directory.load().sites[key].title
-    return key.capitalize() if len(key) <= MAX_LABEL else title_of(key)
+    title = title_of(key)
+    return key.capitalize() if key in title.lower() else title  # "News" for "AOL News"
 
 
 def stories() -> list:
@@ -138,35 +141,53 @@ def stories() -> list:
 
 
 def headlines() -> str:
-    return "\n".join("  " + title_of(k) for k in stories())
+    return "\n".join(f"  \u2022 [{title_of(k)}|{k}]" for k in stories())
 
 
-def load(keyword: str, name: str):
+def as_html(text: str, works=lambda target: True) -> str:
+    """The text of a page for AOL: [words|keyword] and [words|http://address] are links, *words* are bold. ``works``
+    tells whether this member can open a target: other addresses are left out, and other keywords are only words."""
+    def link(found):
+        words, target = found[1], found[2].strip()
+        if target.startswith("http://"):
+            return f'<A HREF="{target}">{words}</A>' if works(target) else "\0"
+        return f'<A HREF="aol://1722:{target}">{words}</A>' if works(target) else words
+    text = html.escape(text, quote=False).replace("\u2022", "&#149;")
+    text = re.sub(r"\[([^\]|\n]+)\|([^\]\n]+)\]", link, text)
+    text = re.sub(r" *(&#149; *)?\0", "\0", text)
+    text = re.sub(r"^(\*[^*\n]+\*\n)?(\0+(\n|\Z))+(?=\n|\Z)", "", text, flags=re.M)  # lines with nothing left, and the head above them
+    text = re.sub(r"^\0+\n", "", text, flags=re.M).replace("\0", "").rstrip()
+    text = re.sub(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])", r"<B>\1</B>", text)
+    lines = [re.sub(r"^ +", lambda m: "&nbsp;" * len(m[0]), line) for line in text.split("\n")]
+    return '<HTML><FONT FACE="Arial" SIZE=2 PTSIZE=9 COLOR="#000000">' + "<BR>".join(lines) + "&nbsp;</FONT></HTML>"
+
+
+def load(keyword: str, name: str, works=lambda target: True):
     """Return (key, title, text) or None. Case and spaces in the keyword do not matter."""
     key = sites.key(keyword)
     if key not in keywords():
         return None
     title, _, text = (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")
-    fill = lambda s: s.strip().replace("{keywords}", listing()).replace("{headlines}", headlines()).replace("{name}", name)
+    fill = lambda s: s.strip().replace("{keywords}", listing(works)).replace("{headlines}", headlines()).replace("{name}", name)
     return key, fill(title), fill(text)
 
 
-def open_page(keyword: str, name: str, response_id: bytes = b"") -> list:
-    """Return the atom streams that open a page, or a 'not found' window."""
-    found = load(keyword, name)
+def open_page(keyword: str, name: str, response_id: bytes = b"", works=lambda target: True) -> list:
+    """Return the atom streams that open a page, or a 'not found' window. ``works``: see as_html."""
+    found = load(keyword, name, works)
     if not found:
         shown, near = keyword.strip()[:40], sites.directory.load().near(keyword, keywords())
         found = ("notfound", "Keyword Not Found",
                  f'There is no page for "{shown}" on this server.\n\n'
                  + (f"Did you mean: {', '.join(near)}?\n\n" if near else "")
-                 + "Keyword: keywords shows all web sites. These work as well:\n" + listing())
+                 + "Keyword: keywords shows all web sites. These work as well:\n" + listing(works))
     key, title, text = found
     wanted = chosen(text)
     text = re.sub(r"\n*\{buttons:[^}]*\}", "", text)
     news = stories()
-    buttons = ([(title_of(k), k) for k in wanted] if key == "news" else [(label(k), k) for k in wanted]
-               or [(k.capitalize(), k) for k in keywords() if k not in (key, *news) and len(k) <= MAX_LABEL][:MAX_BUTTONS])
-    return [windows.close(key), windows.page(key, title, text, buttons, response_id, windows.CORNER if key == "slingo" else windows.CENTER)]
+    buttons = [(text, k) for text, k in ([(label(k), k) for k in ("help", "about") if k in keywords()] if key == "news" else [(label(k), k) for k in wanted]
+               or [(label(k), k) for k in keywords() if k not in (key, *news) and len(k) <= MAX_LABEL][:MAX_BUTTONS]) if works(k)]
+    return [windows.close(key), windows.page(key, title, text, buttons, response_id, windows.CORNER if key == "slingo" else windows.CENTER, html=as_html(text, works))]
 
 
 def open_form(form: str, name: str, response_id: bytes = b"") -> list:

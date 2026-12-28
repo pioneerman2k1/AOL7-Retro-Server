@@ -5,12 +5,14 @@
 Everything is drawn four times as large and then made smaller, for smooth edges. AOL keeps a picture under a number made
 from its contents (see welcome.py), so a changed picture is fetched again.
 """
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 HERE, BIG = Path(__file__).parent, 4
 PANEL, PALE, YELLOW, WHITE, DARK = "#006699", "#cfe4f7", "#ffd23c", "#ffffff", "#12305c"
+CREAM = "#fffbf0"
 
 
 class Picture:
@@ -93,6 +95,56 @@ def chat(p):
         p.shape("ellipse", x - 1.7, 23.3, x + 1.7, 26.7, fill=DARK)
 
 
+def head_picture(name, paint):
+    """A picture for the head of a window, 50 by 40."""
+    p = Picture(50, 40, CREAM)
+    paint(p)
+    p.save(f"h_{name}")
+
+
+def bubbles(p):
+    p.shape("rounded_rectangle", 3, 4, 33, 22, radius=7, fill=YELLOW, outline=DARK, width=1)
+    p.shape("rounded_rectangle", 17, 15, 47, 33, radius=7, fill=PANEL, outline=DARK, width=1)
+    p.shape("polygon", 34, 32, 42, 32, 43, 38, fill=PANEL)
+    for x in (25, 32, 39):
+        p.shape("ellipse", x - 1.7, 22.3, x + 1.7, 25.7, fill=WHITE)
+
+
+def lock(p):
+    p.shape("arc", 15, 3, 35, 29, start=180, end=360, fill=DARK, width=4)
+    p.shape("rounded_rectangle", 10, 17, 40, 37, radius=3, fill=YELLOW, outline=DARK, width=1)
+    p.shape("ellipse", 22, 21, 28, 27, fill=DARK)
+    p.shape("polygon", 24, 25, 26, 25, 28, 33, 22, 33, fill=DARK)
+
+
+def people(p):
+    for x, color in ((33, "#7db8ee"), (17, PANEL)):
+        p.shape("ellipse", x - 6, 4, x + 6, 16, fill=color, outline=DARK, width=1)
+        p.shape("rounded_rectangle", x - 11, 18, x + 11, 44, radius=9, fill=color, outline=DARK, width=1)
+
+
+def news(p):
+    p.shape("polygon", 12, 5, 44, 2, 46, 35, 14, 37, fill="#b9c3cf")
+    p.shape("rectangle", 8, 4, 41, 36, fill=WHITE, outline=DARK, width=1)
+    p.text(24.5, 10, "NEWS", 10, DARK, bold=.5)
+    p.shape("rectangle", 11, 17, 22, 27, fill=PANEL)
+    for y in (18, 22, 26, 30, 33):
+        p.shape("line", 25 if y < 29 else 11, y, 38, y, fill="#8a98a8", width=1.2)
+
+
+def star(p, x=25):
+    points = []
+    for i in range(10):
+        r, angle = (18, 7.5)[i % 2], math.radians(i * 36 - 90)
+        points += [x + r * math.cos(angle), 21 + r * math.sin(angle)]
+    p.shape("polygon", *points, fill=YELLOW, outline=DARK, width=1)
+
+
+def question(p, x=25, edge=DARK):
+    p.shape("ellipse", x - 17, 3, x + 17, 37, fill=PANEL, outline=edge, width=1)
+    p.text(x, 20, "?", 28, WHITE, bold=.8)
+
+
 def banner():
     p = Picture(394, 34, WHITE)
     for step, color in enumerate(("#6666cc", "#9999cc", "#99ccff", "#ccccff", "#ccffff")):  # colors that 256-color screens have
@@ -149,8 +201,11 @@ def corner():
 if __name__ == "__main__":
     emblem()
     for name, words, icon in (("mail", "Mail Center", mail), ("mailnew", "You've Got Mail", lambda p: mail(p, True)),
-                              ("boards", "Message Boards", boards), ("calendar", "My Calendar", calendar), ("chat", "People & Chat", chat)):
+                              ("boards", "Message Boards", boards), ("calendar", "My Calendar", calendar), ("chat", "People & Chat", chat),
+                              ("kids", "Kids Only", lambda p: star(p, 53)), ("help", "Help", lambda p: question(p, 53, WHITE))):
         button(name, words, icon)
+    for name, paint in (("chat", bubbles), ("lock", lock), ("people", people), ("news", news), ("live", star), ("help", question)):
+        head_picture(name, paint)
     banner()
     computer()
     paper()

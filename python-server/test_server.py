@@ -37,6 +37,19 @@ def sign_on(name, password):
     return client(16, p3.DATA, b"Dd\0\0" + fdo.stream(*fields))
 
 
+def said(payloads) -> bytes:
+    """The words of windows, which AOL gets in pieces."""
+    long, out = {}, b""
+    for payload in payloads:
+        if payload[:2] == b"at":
+            long[payload[2:6]] = long.get(payload[2:6], b"") + payload[6:]
+        elif payload[:2] == b"aT":
+            long[len(long)] = payload[2:]
+    for atoms in long.values():
+        out += b"".join(d if k == windows.APPEND else d[1:] if k in (windows.START_OBJECT, windows.START_SIBLING) else b"" for k, d in fdo.whole(fdo.decode(atoms)))
+    return out
+
+
 class OneMember:
     def check(self, name, password):
         return "Tester" if (name, password) == ("Tester", "right1") else None
@@ -169,26 +182,29 @@ class LinkTests(unittest.TestCase):
     def test_sent_keyword_opens_its_page(self):
         link = signed_on()
         body = bytes.fromhex("4b6b004000010001070400000005010a04000000010301046e657773011d00000200")  # real
-        ack, _, window = frames(link.feed(client(17, p3.DATA, body)))
-        atoms = fdo.decode(window.payload[2:])
+        ack, _, *window = frames(link.feed(client(17, p3.DATA, body)))
+        self.assertIn(b"AOL 7.0 Is Here", said(f.payload for f in window))
+        atoms = fdo.whole(fdo.decode(b"".join(f.payload[6 if f.payload[:2] == b"at" else 2:] for f in window)))
         self.assertIn((windows.START_OBJECT, b"\x01AOL News"), atoms)
         self.assertIn((windows.RESPONSE_ID, b"\0\0\0\5"), atoms)
 
     def test_unknown_keyword_still_gets_a_window(self):
         body = b"Kk\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"../server"))
-        window = frames(signed_on().feed(client(17, p3.DATA, body)))[-1]
-        self.assertIn(b"Keyword Not Found", window.payload)
+        window = b"".join(f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body))))
+        self.assertIn(b"Keyword Not Found", window)
 
     def test_every_button_opens_the_page_it_names(self):
+        titles = {pages.label(key): pages.load(key, "Tester") for key in pages.keywords()}
         for key in pages.keywords():
             atoms = fdo.decode(pages.open_page(key, "T")[1])
-            labels = [d[1:].decode() for k, d in atoms if d[:1] == bytes([windows.BUTTON]) and k in (windows.START_OBJECT, windows.START_SIBLING)]
+            labels = [d[1:].decode().strip() for k, d in atoms if d[:1] == bytes([windows.BUTTON]) and k in (windows.START_OBJECT, windows.START_SIBLING)]
             sent = [fdo.decode(d)[1][1][2:] for k, d in atoms if k == windows.SELECT_ACTION]
             self.assertEqual(len(labels), len(sent))
             for label, value in zip(labels, sent):
                 body = b"zA\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, value.rjust(4, b"\0")))
-                opened = b"".join(f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body))))
-                found = None if label in pages.ELSEWHERE.values() else pages.load(label, "Tester")  # not for headlines and web sites, whose title is the label
+                got = [f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body)))]
+                opened = b"".join(got) + said(got)
+                found = titles.get(label)  # not for web sites, whose title is the label
                 others = {"Mail": fdo.atom(mail.OPEN_MAILBOX, b"\x1d"), "Chat Now": b"Lobby", **{title: web.open_browser(web.START + page) for title, page in (
                     ("Calendar", "calendar"), ("Mail Controls", "mailcontrols"), ("My Profile", "profile"), ("My AOL", "myaol"))}}
                 if label in others:
@@ -248,13 +264,13 @@ class LinkTests(unittest.TestCase):
 
     def test_toolbar_buttons(self):
         help_page = pages.load("help", "Tester")[1].encode()
-        self.assertIn(help_page, self.click("2c9310")[-1])
-        other = self.click("2c9321")[-1]
+        self.assertIn(help_page, b"".join(self.click("2c9310")))
+        other = b"".join(self.click("2c9321"))
         self.assertIn(b'"Message to Pager" is not available yet on this server.', other)
         self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), other)
         for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money"), ("2da4dd", "anywhere")):
             self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
-        self.assertIn(b"has no limits", self.click("2da82e")[-1])
+        self.assertIn(b"has no limits", b"".join(self.click("2da82e")))
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
@@ -275,10 +291,10 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(len(pages.chosen(line[0])) if line else 0, len(line[1].split(",")) if line else 0, name)
 
     def test_hot_keys_and_favorite_places(self):
-        a, news = fdo.atom, pages.load("news", "Tester")[1].encode()
+        a, news = fdo.atom, b"AOL 7.0 Is Here"
         hot_key = fdo.stream(a(windows.RESPONSE_ID, b"\0\0\0\7"), a(fdo.ADDRESS, b"What's New"))
-        self.assertIn(news, self.ask(b"Kk", hot_key)[-1])
-        self.assertIn(news, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, b"aol://1722:new")))[-1])
+        self.assertIn(news, said(self.ask(b"Kk", hot_key)))
+        self.assertIn(news, said(self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, b"aol://1722:new")))))
         for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"Visa"), (b"aol://1391:45-51525", b"Royal Bank"), (b"aol://1391:44-53350", b"Insider Savings"), (b"aol://1722:member rewards", b"start.test/rewards"), (b"aol://1722:perks", b"Member Perks"), (b"aol://1722:reminder", b"start.test/calendar"), (b"aol://1391:44-53354", fdo.atom(fdo.INVOKE_LOCAL, b"\x29\x17\xfb")), (b"aol://1722:preferences", fdo.atom(fdo.INVOKE_LOCAL, b"\x2c\x84\x0e")), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
             self.assertIn(title, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, address)))[-1])
 

@@ -288,14 +288,14 @@ class BuddyChatTests(ChatTests):
     def test_eject(self):
         ann, bob, cat = map(self.join, ("Ann", "Bob Bee", "Cat"))
         got = b"".join(self.invite(ann, "Bob Bee, Cat", "Den"))
-        self.assertIn(b"\x06Eject", got)
+        self.assertIn(b" Eject ", got)
         numbers = {who: self.number(who) for who in (bob, cat)}
         for who in (bob, cat):
-            self.assertNotIn(b"\x06Eject", b"".join(self.send(who, chat.JOIN, numbers[who])))
+            self.assertNotIn(b" Eject ", b"".join(self.send(who, chat.JOIN, numbers[who])))
         self.assertIn(b"Only the person who opened", b"".join(self.send(bob, chat.EJECT, "Cat")))
         self.assertIn(b"cannot eject yourself", b"".join(self.send(ann, chat.EJECT, "Ann")))
         self.assertIn(b"Click a name", b"".join(self.send(ann, chat.EJECT)))
-        self.assertIn(b"\x06Eject", b"".join(self.send(ann, chat.PICKED, "Bob Bee")))
+        self.assertIn(b" Eject ", b"".join(self.send(ann, chat.PICKED, "Bob Bee")))
         self.heard(bob)
         self.assertIn(b"CB\2", self.send(ann, chat.EJECT, chat.PICKED_ONE))
         got = self.heard(bob)

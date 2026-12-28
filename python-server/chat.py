@@ -278,14 +278,14 @@ def room_window(name: str, visit: int, owner: bool = False) -> bytes:
     for i, (label, token) in enumerate((("Ignore", IGNORE), ("Eject", EJECT))[:1 + owner]):
         action = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, PEOPLE_TAG),
                             a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
-        buttons += [a(windows.START_SIBLING if i else windows.START_OBJECT, bytes([windows.BUTTON]) + label.encode()),
+        buttons += [a(windows.START_SIBLING if i else windows.START_OBJECT, bytes([windows.BUTTON]) + f" {label} ".encode()), *windows.colors(),
                     a(windows.SELECT_ACTION, action)]
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
         a(windows.PRESET_GID, windows.window_id("chatroom")),
         a(windows.START_OBJECT, bytes([windows.WINDOW]) + windows.text_bytes(name)),
         a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
-        a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
+        a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed), windows.color(windows.FACE, windows.CREAM),
         a(windows.START_OBJECT, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), a(windows.SIZE, bytes([56, 14])),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.COLUMN),
@@ -297,9 +297,10 @@ def room_window(name: str, visit: int, owner: bool = False) -> bytes:
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
         a(windows.START_OBJECT, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG),
         a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")), a(windows.WRITABLE, yes),
-        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Send"), a(windows.DEFAULT, yes),
+        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"  Send  "), *windows.colors(), a(windows.DEFAULT, yes),
         a(windows.SELECT_ACTION, send),
         a(windows.END_OBJECT), a(windows.END_OBJECT),
+        a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
 
 
@@ -359,11 +360,11 @@ def _question(key: str, title: str, lines: list, height: int, label: str, typed:
     atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
     atoms += [a(windows.PRESET_GID, windows.window_id(key)),
               a(windows.START_OBJECT, bytes([windows.WINDOW]) + title.encode()),
-              a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
-              a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, height]))]
+              a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER), windows.color(windows.FACE, windows.CREAM),
+              *windows.head(title, windows.PICTURES.get(key, "")), a(windows.START_SIBLING, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, height]))]
     atoms += [a(windows.APPEND, body[i:i + windows.TEXT_CHUNK]) for i in range(0, len(body), windows.TEXT_CHUNK)]
     listed = windows.choices([(entry, chosen + i.to_bytes(2, "big")) for i, entry in enumerate(entries)], 44, 8)
-    others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + text.encode()),
+    others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + f"  {text}  ".encode()), *windows.colors(),
                                                          a(windows.SELECT_ACTION, action))]
     return fdo.stream(
         *atoms, a(windows.END_DATA), *listed,
@@ -371,6 +372,6 @@ def _question(key: str, title: str, lines: list, height: int, label: str, typed:
         a(windows.SIZE, bytes([longest + 4, 1]) + longest.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
         a(windows.WRITABLE, yes), *([a(windows.APPEND, typed.encode())] if typed else []), a(windows.END_DATA),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
-        a(windows.START_OBJECT, bytes([windows.BUTTON]) + button.encode()), a(windows.DEFAULT, yes),
+        a(windows.START_OBJECT, bytes([windows.BUTTON]) + f"  {button}  ".encode()), *windows.colors(), a(windows.DEFAULT, yes),
         a(windows.SELECT_ACTION, _send_typed(token)), *others, a(windows.END_OBJECT), a(windows.END_OBJECT),
         a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))

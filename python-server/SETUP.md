@@ -102,7 +102,7 @@ item in the Help menu shows the revision.
 The Welcome window opens. Press Ctrl+K and type `help` for the list of pages.
 
 **Keywords.** `keywords` lists the web sites and channels: `nick`, `espn`, `shopping`, `radio`, `quotes`, `kids`, `games` and
-several hundred more. Sites need the web turned on (below). They are in `keywords.txt`; add your own there, no restart needed.
+several hundred more. Sites open as they were in 2001 (see "The web" below). They are in `keywords.txt`; add your own there, no restart needed.
 Not every address in it was checked against saved pages, so a few may lead nowhere.
 
 **Parental controls.** `python accounts.py limit NAME kids` limits a child's account to the sites under Kids and
@@ -188,11 +188,12 @@ a mailbox you have elsewhere, best one made only for this, with an app password.
 because **what they send goes out in your name**. This mail is never encrypted from end to end, and the password is
 stored readable in that file, so keep the file private. So far it was only tested with stand-ins for a provider, not a real one.
 
-**The web.** Off until you choose where pages come from, by adding one of these when you start the server:
+**The web.** On from the start, with pages from 2001. To change that, add one of these when you start the server:
 
-- `--web 2001`: pages as the Internet Archive saved them around that year. They suit the old browser best;
+- `--web 2001` (what you get without `--web`; other years work too): pages as the Internet Archive saved them around that year. They suit the old browser best;
   some pages or pictures are missing, and forms do not work. Where an ad is missing, another real one from 2001 is shown,
   if there is one of that size in `ads.txt`, else nothing.
+- `--web off`: no web pages. Keywords for web sites then say so.
 - `--web live`: today's web. For the addresses in `keywords.txt` a year is safer: some have changed owners since.
   The server handles modern encryption and leaves out what the old browser cannot
   use, but many sites will still look wrong or not work.
@@ -201,8 +202,21 @@ Click **Internet** (US) or **Web** (UK), or type an address at the top of the AO
 also for secure sites, not `https://`; the server itself uses https where the site has it.
 
 Pages are fetched by the server, so **web sites see your server's address, for everything your members open**.
-Turn the web on only for people you trust with that. Members cannot reach your own network through it.
-Whoever runs the server could read what passes through, so members should not type passwords for real accounts.
+If you do not trust your members with that, use `--web off`. Members cannot reach your own network through it.
+
+**How private is it? Tell your members this:**
+
+- Whoever runs the server **can see which pages they open and what is on them, also with the encryption of step 6**. That encrypts
+  the way from the old computer to the server, but the server has to open each page to prepare it for the old browser.
+  The encryption that keeps the server from reading mail and instant messages does not cover the web.
+- With pages from a year, the Internet Archive sees each address asked for, coming from the server, not from the member.
+  It does not learn the member's address or screen name.
+- The server saves no list of who opened what, unless it was started with `--log`. Members have to take your word for that.
+- Saved pages from a year are kept in the folder `webpages`, so they open faster the next time and the Internet Archive is asked less
+  often. The files show that somebody opened a page and on which day, not who. The folder holds up to 500 MB, then the oldest go. You can
+  delete it at any time, or choose another with `--web-pages FOLDER`. With `--web live` nothing is kept.
+- Forms do not work on saved pages, so there is nowhere to sign in. With `--web live` there is: nobody should type
+  the password of a real account there.
 
 ## 6. Encrypt it (needed beyond a network you trust)
 
@@ -269,8 +283,9 @@ On the old computer, run the setup program without a certificate beside it, with
 
 Each file in `content` is a page: the first line is the title, the rest is the text. The
 file name is the keyword, so `content/games.txt` opens with keyword `games`. Edits show up
-without a restart. `welcome.txt` opens at sign-on: what is above `{headlines}` is
-the large story, and `{buttons: ...}` is the band at the bottom. To change its pictures, replace the GIF files in `pictures` with
+without a restart. In the text, `[words|keyword]` and `[words|http://address]` are links, and `*words*` are bold.
+`{buttons: one, two}` chooses up to five keywords that get a button. `welcomekids.txt` is the same for screen names set to Kids. `welcome.txt` opens at sign-on: what is above `{headlines}` is
+the large story, and `{buttons: ...}` is the band at the bottom. The headlines are the pages that `{buttons: ...}` in `news.txt` names. To change its pictures, replace the GIF files in `pictures` with
 others of the same size, or edit `pictures/draw.py` and run it (needs Pillow); then restart the server.
 
 ## If something goes wrong
