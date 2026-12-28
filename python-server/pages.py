@@ -40,7 +40,7 @@ FORMS = {
     "2c9335": ("Recipe Finder", "recipes"), "2c936c": ("Sports Scores", "sports"), "2c9338": ("Stock Portfolios", "quotes"), "2c9334": ("Stock Quotes", "quotes"),
     "2c932e": ("Travel", "travel"), "2c936d": ("TV Listings", "tvguide"), "2c933e": ("Parental Controls", "parentalcontrols"), "2da4db": ("My AOL", "myaol"),
     "2c930b": ("Dictionary", "dictionary"), "2c930d": ("Print Central", "hp"), "2c930e": ("Printer Supplies", "epson"), "2ce3eb": ("Printing Services", "kinkos"),
-    "2c9317": ("What's New", "news"), "2c930c": ("Thesaurus", "thesaurus"), "2c9340": ("Quick Checkout", ""), "2da4dd": ("AOL Devices", ""),
+    "2c9317": ("What's New", "news"), "2c930c": ("Thesaurus", "thesaurus"), "2c9340": ("Quick Checkout", ""), "2da4dd": ("AOL Devices", "anywhere"),
     "2c931c": ("Chat", "chat"), "2c932a": ("Shopping", "shopping"), "2c9367": ("Internet", "internet"),
     "2da4da": ("Radio", "radio"), "28b8b7": ("Quotes", "quotes"), "2c9366": ("Invitations", "evite"),
     # UK build
@@ -67,7 +67,7 @@ FORMS = {
     "2cb492": ("Recipes", "recipes"), "2c9c8c": ("Scoreboards", "sports"), "2cba49": ("Stock Portfolios", "quotes"), "2c9c8e": ("Stock Quotes", "quotes"),
     "2c9c8f": ("Travel", "travel"), "2cb88c": ("TV Listings", "tvguide"), "2cfa5b": ("You've Got Pictures", "pictures"), "2cb48b": ("AOL Help", "help"),
     "2cfa23": ("Parental Controls", "parentalcontrols"), "2cfa26": ("Screen Names", "screennames"), "2cfa27": ("Passwords", "screennames"),
-    "2cc257": ("My AOL", "myaol"), "2cfa25": ("My Profile", "profile"), "2cfa2a": ("Billing", "billing"), "2cc259": ("Quick Checkout", ""), "2db23e": ("AOL Devices", ""),
+    "2cc257": ("My AOL", "myaol"), "2cfa25": ("My Profile", "profile"), "2cfa2a": ("Billing", "billing"), "2cc259": ("Quick Checkout", ""), "2db23e": ("AOL Devices", "anywhere"),
     "2cf921": ("Preferences", "preferences"), "2d4d6e": ("Online Clock", "onlineclock"),
     "2cb9d3": ("Internet", "internet"), "2cb9d7": ("Newsgroups", "newsgroups"), "2cb9db": ("FTP", "tucows"), "2cfa4f": ("Dictionary", "dictionary"), "2cfa50": ("Thesaurus", "thesaurus"),
     # both
@@ -78,7 +78,7 @@ FORMS = {
 # The US and Canadian builds' own favorite places, aol://1391: and this number.
 PLACES = {
     "44-53347": ("Using Favorite Places", "help"), "44-53348": ("AAdvantage", "aadvantage"), "44-53349": ("AOL Visa", "visa"), "44-53350": ("Insider Savings", ""),
-    "44-53351": ("Long Distance", "att"), "44-53352": ("Member Rewards", ""), "44-53353": ("Sign on a Friend", "signonafriend"), "44-53354": ("Address Book", "addressbook"),
+    "44-53351": ("Long Distance", "att"), "44-53352": ("Member Rewards", "rewards"), "44-53353": ("Sign on a Friend", "signonafriend"), "44-53354": ("Address Book", "addressbook"),
     "44-53355": ("Buddy List", "buddylist"), "44-53357": ("Chat", "chat"), "44-53358": ("Groups", "boards"), "44-53359": ("Instant Messages", "im"),
     "44-53360": ("People Directory", "memberdirectory"), "44-53361": ("White Pages", "whitepages"), "45-42207": ("AOL@School", "learning"),
     "44-53362": ("Hometown", "hometown"), "44-53363": ("Find a Chat", "chat"), "44-53364": ("Horoscopes", "horoscopes"), "44-53365": ("Portfolios", "quotes"),
@@ -93,8 +93,9 @@ PLACES = {
     "45-51551": ("Buying a Car", "auto"), "45-51555": ("Getting Married", "theknot"), "45-51558": ("Buying a Home", "mls"), "45-51559": ("Retirement", "money"),
     "45-51561": ("Estate Planning", "nolo"),
 }
-# Keywords that AOL's own menus use, for what this server does not have.
-MISSING = {"memberrewards": "Member Rewards", "perks": "Member Perks"}
+# Keywords for AOL services whose pages could not be found. Do not guess what they looked like.
+MISSING = {"newsletters": "Newsletters", "messagetopager": "Message to Pager", "pager": "Message to Pager", "quickcheckout": "Quick Checkout",
+           "insidersavings": "Insider Savings", "perks": "Member Perks", "memberperks": "Member Perks"}
 # Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada), and writing an instant message (US).
 # The keywords are those of server.OWN_WINDOWS.
 OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist", "2ceeae": "im"}
@@ -177,5 +178,5 @@ def open_form(form: str, name: str, response_id: bytes = b"") -> list:
 def not_available(title: str = "", response_id: bytes = b"") -> list:
     what, title = f'"{title}"' if title else "This part of AOL", title or "Not Available"
     buttons = [(k.capitalize(), k) for k in ("help", "news", "about") if k in keywords()]
-    text = f"{what} is not available on this server."
+    text = f"{what} is not available yet on this server."
     return [windows.close("notavailable"), windows.page("notavailable", title, text, buttons, response_id)]

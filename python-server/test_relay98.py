@@ -184,8 +184,11 @@ class Aol:
         self.s = socket.create_connection(("127.0.0.1", port), 5)
         self.s.settimeout(20)
         self.say(b"Dd", *(fdo.atom(fdo.DE_DATA, v) for v in (name.encode(), b"secret1")))
-        while not any(data.startswith(b"\1Welcome") for _, data in self.hear()):
-            pass
+        heard = []
+        while not any(data.startswith(b"\1Welcome") for _, data in heard):
+            heard = self.hear()
+        while (fdo.WAIT_OFF, b"") not in heard:  # the window comes in several pieces
+            heard = self.hear()
 
     def say(self, token: bytes, *atoms: bytes):
         self.frame(token + b"\0\0" + b"".join(atoms))

@@ -31,6 +31,7 @@ import chat
 import fdo
 import files
 import internet
+import landing
 import mail
 import myaol
 import names
@@ -41,6 +42,7 @@ import sealed
 import sites
 import tunnel
 import web
+import welcome
 import windows
 
 FLAP = 0x2A  # AOL 7.0 opens with an OSCAR-style FLAP frame: 2A, channel, seq, length
@@ -58,7 +60,7 @@ SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+G and Ctrl+L
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
-             "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols"}  # keyword -> its page in web.py
+             "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols", **landing.KEYWORDS}  # keyword -> its page in web.py
 CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
@@ -431,7 +433,7 @@ class Link:
 
     def _missing_art(self, body: bytes) -> bytes:
         try:
-            answers = windows.no_art(fdo.decode(body))
+            answers = windows.art_answers(fdo.decode(body), welcome.art)
         except ValueError as error:
             self.record({"dir": "note", "type": "unreadable", "payload": str(error)})
             return b""
@@ -891,7 +893,7 @@ class Link:
     def _button(self, body: bytes) -> bytes:
         fields = self._fields(body)
         number = int.from_bytes(fields.get(fdo.DE_DATA, b""), "big")
-        key = next((k for k in pages.targets() if windows.number(k) == number), "")
+        key = next((k for k in [*pages.targets(), *welcome.keywords()] if windows.number(k) == number), "")
         return self._open(key, fields.get(windows.RESPONSE_ID, b""))
 
     def _open(self, keyword: str, response_id: bytes = b"") -> bytes:
@@ -934,8 +936,19 @@ class Link:
                     return self._stream(web.open_browser(site.address))
                 text = f"{site.title} is a web site, and web sites are turned off on this server."
                 return self._stream(windows.close("site")) + self._stream(windows.page("site", site.title, text, (), response_id))
+        if key == "welcome":
+            return self._stream(windows.close(key)) + self._stream(self._welcome(response_id), secret=True)
         page = b"".join(self._stream(s) for s in pages.open_page(keyword, self.name, response_id))
         return page + self._enter(chat.SLINGO) if key == "slingo" and not self.me.kids else page
+
+    def _welcome(self, response_id: bytes) -> bytes:
+        new = sum(new for _, new in self.forum.counts(self.name, sorted(self.hub.denied(self.name))).values())
+        return welcome.window(self.name, self._works, self.post.unread(self.name), self.me.soon(1), new, not self.me.kids, response_id)
+
+    def _works(self, keyword: str) -> bool:
+        """Whether it opens something else than "web sites are turned off"."""
+        found = sites.directory.load()
+        return keyword in (*OWN_PAGES, *OWN_WINDOWS, *pages.keywords(), "memberdirectory") or self.web.mode != web.OFF and self._known(keyword)
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()

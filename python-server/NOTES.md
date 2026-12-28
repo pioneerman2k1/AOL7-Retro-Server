@@ -7,7 +7,8 @@ Tests: `python -m unittest`
 Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566 and Canadian rev. 4114.68a) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Screen names are saved in AOL's own list, and menus and toolbar buttons open a page,
-a web site or a window; `pages.FORMS` lists the few that do not. **Instant messages, the buddy list,
+a web site or a window. Two of them have only a front page (`landing.py`), made from saved pages of 2001;
+four say "not available yet", because nobody found what they looked like (`pages.MISSING`). **Instant messages, the buddy list,
 chat rooms and mail work** between the builds, and **web pages** open in AOL's browser.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
@@ -23,6 +24,8 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `files.py`: attached files. `internet.py`: mail to and from the internet.
 - `sites.py`, `keywords.txt`: keywords for web sites, and channels. `myaol.py`: My AOL. Their pages are at `start.test` in `web.py`.
 - `tunnel.py`: the private network inside the connection that messaging and the browser use.
+- `welcome.py`: the Welcome window, laid out like the one of October 2001. `pictures/draw.py` draws its pictures; they are ours.
+- `landing.py`: front pages of AOL Anywhere and the AAdvantage rewards program.
 - `web.py`: the web proxy for AOL's browser. `ads.py`, `ads.txt`: what saved pages show where an ad was lost.
 - `server.py`: the server.
 - `setup-tool/`: Windows program that prepares AOL on the old PC, same rules as `patch_client.py`.
@@ -107,6 +110,15 @@ the name, then a comment with a 2-byte length. The answer is an empty 04/13.
 A window that names a missing picture stays hidden (the UK build's Address Book does). AOL asks with `fh`: for each picture
 a request number (0,60) and the picture's id (27,2). The answer repeats the number, then (27,11), "size unknown", to go on with the
 window, and in another stream (27,8), "there is none". AOL reports the rest with `fh` and `ff`, which need no answer.
+A picture the server has is sent in one stream: the number, (27,9) width and height (16 bits each, high byte first), (27,5) the
+data, as often as needed, and (27,13), "complete". The data is a 40-byte header (`welcome._packed`) and a GIF. With a wrong header
+AOL complains about low memory again and again. It keeps every picture it gets, so changed ones need a new id; ours are made from the contents.
+
+Exact places: a window or group with orientation (16,8) `5b`, (16,77) 1 and (16,94) 1 puts what is in it at (16,80) x, (16,81) y,
+with (16,78) width and (16,79) height, in pixels from the corner of the window, also inside groups. Without the last two of the
+three, everything goes one below the other. (16,82) is the background color, but not of text areas: put them on a colored
+group with (16,37) 0 and (16,39) 1. A text area shows HTML with links if (25,0) and (25,15) are in it. A link to `aol://1722:` and a keyword comes
+back as a favorite place. The empty area after a link that ends the text belongs to that link.
 
 ## Chat rooms
 `chat.tol` runs a room once atom (11,0) is used on its window. It expects a view tagged 0x100

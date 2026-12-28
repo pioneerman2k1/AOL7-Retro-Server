@@ -269,7 +269,9 @@ On the old computer, run the setup program without a certificate beside it, with
 
 Each file in `content` is a page: the first line is the title, the rest is the text. The
 file name is the keyword, so `content/games.txt` opens with keyword `games`. Edits show up
-without a restart. `welcome.txt` opens at sign-on.
+without a restart. `welcome.txt` opens at sign-on: what is above `{headlines}` is
+the large story, and `{buttons: ...}` is the band at the bottom. To change its pictures, replace the GIF files in `pictures` with
+others of the same size, or edit `pictures/draw.py` and run it (needs Pillow); then restart the server.
 
 ## If something goes wrong
 

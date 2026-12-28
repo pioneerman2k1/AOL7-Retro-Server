@@ -26,7 +26,7 @@ TEXT_CHUNK = 200
 IF_FOUND, SKIP_TO = (15, 19), (0, 7)  # if the last step worked, go on up to mark 1, or else from there to mark 2
 MISSING_ART = b"fh"      # a window needs pictures AOL does not have, and stays hidden until it knows
 ART_REQUEST = (0, 60)    # the number of the request for one picture, also in the answer
-NO_SIZE, NO_ART = (27, 11), (27, 8)  # no size: goes on with the window
+ART_ID, NO_SIZE, NO_ART = (27, 2), (27, 11), (27, 8)  # no size: goes on with the window
 
 
 def number(key: str) -> int:
@@ -44,10 +44,17 @@ def text_bytes(text: str) -> bytes:
     return "\r\n".join(text.splitlines()).encode("latin-1", "replace")
 
 
-def no_art(asked: list) -> list:
-    """Tell AOL that the server does not have any of the pictures it asked for (atoms of its request)."""
-    return [fdo.stream(fdo.atom(ART_REQUEST, number), fdo.atom(what))
-            for kind, number in asked if kind == ART_REQUEST and len(number) == 4 for what in (NO_SIZE, NO_ART)]
+def art_answers(asked: list, find=lambda number: []) -> list:
+    """Answer a request for pictures. ``find`` gives the atoms of a picture, or [] if the server does not have it."""
+    answers, request = [], b""
+    for kind, data in asked:
+        if kind == ART_REQUEST and len(data) == 4:
+            request = data
+        elif kind == ART_ID and request:
+            parts = find(data)
+            answers += [fdo.stream(fdo.atom(ART_REQUEST, request), *part) for part in ([parts] if parts else [[fdo.atom(NO_SIZE)], [fdo.atom(NO_ART)]])]
+            request = b""
+    return answers
 
 
 def close(key: str) -> bytes:

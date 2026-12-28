@@ -154,7 +154,7 @@ class LinkTests(unittest.TestCase):
         self.assertIn(b"Password:", out[-1])
         first += len(out)
         fields = fdo.stream(fdo.atom(fdo.DE_DATA, b"Tester"), fdo.atom(fdo.DE_DATA, b"right1"))
-        self.assertIn(b"Welcome, Tester", replies(link.feed(request(windows.SIGN_ON + b"\0\1" + fields)))[-2])
+        self.assertIn(b"Welcome, Tester", b"".join(replies(link.feed(request(windows.SIGN_ON + b"\0\1" + fields)))))
         self.assertNotIn(b"right1".hex(), str(log))
 
     def test_password_is_not_recorded(self):
@@ -250,9 +250,9 @@ class LinkTests(unittest.TestCase):
         help_page = pages.load("help", "Tester")[1].encode()
         self.assertIn(help_page, self.click("2c9310")[-1])
         other = self.click("2c9321")[-1]
-        self.assertIn(b'"Message to Pager" is not available on this server.', other)
+        self.assertIn(b'"Message to Pager" is not available yet on this server.', other)
         self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), other)
-        for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money")):
+        for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money"), ("2da4dd", "anywhere")):
             self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
         self.assertIn(b"has no limits", self.click("2da82e")[-1])
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
@@ -269,7 +269,7 @@ class LinkTests(unittest.TestCase):
                 self.assertTrue(link._known(keyword), keyword)
             self.assertTrue(title or keyword)
         without = {title for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values()) if not keyword}
-        self.assertEqual(without, {"AOL Devices", "Insider Savings", "Member Rewards", "Message to Pager", "Newsletters", "Quick Checkout"})
+        self.assertEqual(without, {"Insider Savings", "Message to Pager", "Newsletters", "Quick Checkout"})
         for name in pages.keywords():  # no button was left out because its page is missing
             line = pages.re.search(r"\{buttons:([^}]*)\}", (pages.FOLDER / f"{name}.txt").read_text(encoding="utf-8"))
             self.assertEqual(len(pages.chosen(line[0])) if line else 0, len(line[1].split(",")) if line else 0, name)
@@ -279,7 +279,7 @@ class LinkTests(unittest.TestCase):
         hot_key = fdo.stream(a(windows.RESPONSE_ID, b"\0\0\0\7"), a(fdo.ADDRESS, b"What's New"))
         self.assertIn(news, self.ask(b"Kk", hot_key)[-1])
         self.assertIn(news, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, b"aol://1722:new")))[-1])
-        for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"Visa"), (b"aol://1391:45-51525", b"Royal Bank"), (b"aol://1391:44-53350", b"Insider Savings"), (b"aol://1722:reminder", b"start.test/calendar"), (b"aol://1391:44-53354", fdo.atom(fdo.INVOKE_LOCAL, b"\x29\x17\xfb")), (b"aol://1722:preferences", fdo.atom(fdo.INVOKE_LOCAL, b"\x2c\x84\x0e")), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
+        for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"Visa"), (b"aol://1391:45-51525", b"Royal Bank"), (b"aol://1391:44-53350", b"Insider Savings"), (b"aol://1722:member rewards", b"start.test/rewards"), (b"aol://1722:perks", b"Member Perks"), (b"aol://1722:reminder", b"start.test/calendar"), (b"aol://1391:44-53354", fdo.atom(fdo.INVOKE_LOCAL, b"\x29\x17\xfb")), (b"aol://1722:preferences", fdo.atom(fdo.INVOKE_LOCAL, b"\x2c\x84\x0e")), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
             self.assertIn(title, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, address)))[-1])
 
     def test_menu_entries_of_the_canadian_build(self):
@@ -328,7 +328,7 @@ class LinkTests(unittest.TestCase):
         link.feed(sign_on("New User", ""))
         self.assertIn(b"do not match", frames(link.feed(form(17, "Tester", "wrong1")))[-1].payload)
         self.assertIsNone(link.name)
-        self.assertIn(b"Welcome, Tester", frames(link.feed(form(18, "Tester", "right1")))[-2].payload)
+        self.assertIn(b"Welcome, Tester", b"".join(f.payload for f in frames(link.feed(form(18, "Tester", "right1")))))
 
     def test_no_pages_without_an_account(self):
         link = Link(members=OneMember())
@@ -359,7 +359,7 @@ class LinkTests(unittest.TestCase):
         link, text = signed_on(), "\n".join(f"Line {i}" for i in range(500))
         sent = frames(link._stream(windows.page("x", "Long", text)))
         self.assertGreater(len(sent), 3)
-        self.assertEqual({f.payload[:6] for f in sent}, {b"at\0\0\0\1"})
+        self.assertEqual({f.payload[:6] for f in sent}, {b"at" + link.stream_id.to_bytes(4, "big")})
         atoms = [a for f in sent for a in fdo.decode(f.payload[6:])]
         self.assertEqual(b"".join(d for k, d in atoms if k == windows.APPEND), windows.text_bytes(text))
 

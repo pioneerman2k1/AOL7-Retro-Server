@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlsplit
 import ads
 import fdo
 import names
+import landing
 import sites
 import tunnel
 
@@ -250,6 +251,8 @@ class Web:
             page = member.profile(query, referer.startswith(START))
         elif name in ("calendar", "mailcontrols") and member:
             page = (member.calendar if name == "calendar" else member.mail_controls)(query, referer.startswith(START))
+        elif name in landing.PAGES:
+            page = landing.page(name, START)
         elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
             return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
         elif name in found.names:
