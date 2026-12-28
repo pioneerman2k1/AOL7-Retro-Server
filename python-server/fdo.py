@@ -7,6 +7,7 @@ number's, k = "for all that follow"). The client can also pack atoms into shorte
 forms; none have been seen from 7.0 yet.
 """
 START, END = (0, 1), (0, 2)  # uni_start_stream, uni_end_stream
+ADDRESS = (0, 14)            # the keyword or address of a hot key or favorite place
 START_WAIT = (0, 17)         # uni_start_stream_wait_on: start, with an hourglass
 WAIT_OFF = (0, 16)           # uni_wait_off: stop showing the hourglass
 INVOKE_LOCAL = (0, 20)       # uni_invoke_local: open a form stored in the client

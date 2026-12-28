@@ -4,11 +4,11 @@ Setup, pages and encryption are covered in [SETUP.md](SETUP.md).
 Tests: `python -m unittest`
 
 ## State
-Tested with real AOL 7.0 clients (UK rev. 4114.540 and US rev. 4114.566) on Windows 98:
+Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566 and Canadian rev. 4114.68a) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Screen names are saved in AOL's own list, and toolbar buttons open a page or
 say the part is not available. **Instant messages, the buddy list,
-chat rooms and mail work** between the two builds, and **web pages** open in AOL's browser.
+chat rooms and mail work** between the builds, and **web pages** open in AOL's browser.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
@@ -16,6 +16,7 @@ chat rooms and mail work** between the two builds, and **web pages** open in AOL
 - `names.py`: the list of screen names AOL offers at sign-on.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
+- `bot.py`: the optional chat bot, a messaging session without a connection. `unlock.py`: opens messages that relays locked for it, and locks its answers.
 - `chat.py`: chat rooms, and Buddy Chat's private ones.
 - `mail.py`: mail between members, kept in `mail.db` (SQLite). `sealed.py`: the server's part in locked messages.
 - `files.py`: attached files. `internet.py`: mail to and from the internet.
@@ -31,6 +32,12 @@ Two framings, chosen by the client after the FLAP hello:
 - US 4114.566 stays with FLAP: each request is one frame on channel 2 holding what a P3
   DATA frame would (token, stream id, atoms). There is no INIT, ACK or CRC, and replies
   go the same way.
+
+The Canadian build tested is the edition of a bank, with links to it in the Favourites menu and two buttons. It looks like
+the US build, but nearly every menu entry asks for its own window number (`pages.FORMS`, `PLACES`). To find these for another
+build, click each entry and read the log: in AOL's files a number stands *after* the name of its entry, which is easy to get
+wrong. Online Clock sends its number as an address. Its list of locations is empty until TCP/IP is added in Expert Setup.
+AOL Access Phone Numbers never asks the server, and can hang when it waits for a modem.
 
 What happens on the wire:
 1. Client: FLAP hello `2a01241c000400000001`. Server: `2a010000000400000001`.
@@ -48,7 +55,9 @@ What happens on the wire:
 7. Keyword: `Kk`, word in de_data. Our buttons: `zA`, page number as 4-byte de_data.
    AOL's own buttons and menus: `f1`, form number as 4-byte de_data (`FORMS` in `pages.py`).
    With a response id (1,7) it was a click and the window must echo it; without one AOL
-   asks in the background and wants no window. `K1` means the window is already open.
+   asks in the background and wants no window. `f2` + form number is a menu entry too. `ur` is a favorite place: (0,14) holds
+   `aol://1722:KEYWORD`, or `aol://1391:` and a number (`PLACES`). A hot key is `Kk` with the word in (0,14). `ji` and `Ln` ask for a
+   member's profile and where a member is. `K1` means the window is already open.
 8. Closing AOL: `Uz`; it hangs unless the server sends `XS` + 00.
 9. `Tr` (`...a446`) comes about every 90 s; meaning unknown, needs no reply.
 
@@ -184,7 +193,7 @@ before connecting. Scripts cannot play sounds, so it also adds a small section t
 `tool\csl.cct`, which runs them; `setup-tool/dialup.c` explains how. Both files are the
 same in every build seen, apart from dates. `dialsound.py` computes the sound, so there
 is no recording to license.
-Tried on 4114.540 (UK) and 4114.566 (US) in Windows 98: steps, sound, cancel and undo. The
+Tried on 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada, without undo) in Windows 98: steps, sound, cancel and undo. The
 US build of December 2001 was only checked file by file.
 
 AOL can also really dial: with a pretend modem on the serial port, `csl\aolnet.csl` waits
@@ -215,6 +224,8 @@ handshake, to end up with ciphers from around 2000. Not worth it.
   the rest is locked or dropped. The server has no say in this.
 - An attached file: ChaCha20 and HMAC-SHA256 with keys made from the message's key. A changed one ends the connection.
 - The server sends a sign of life every 30 seconds. After 100 seconds without one, the relay signs AOL off with `XS`.
+- cifra, the library with ChaCha20-Poly1305, adds 16 zeros of padding where the standard adds none (lengths that are a multiple
+  of 16). That is as safe, but other libraries cannot open these messages: `unlock.py` does the same.
 - `im98.c`: instant messages. They sit in TCP packets inside AOL's connection, which must keep their size. So the relay
   blanks the words there and sends them locked just before; the other relay puts them back in the same place.
   Packets that come again are blanked or repeated from memory, and anything damaged is blanked. Field types and

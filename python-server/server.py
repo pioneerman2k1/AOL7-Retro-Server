@@ -25,6 +25,7 @@ from collections import deque
 from pathlib import Path
 
 import accounts
+import bot
 import chat
 import fdo
 import files
@@ -52,6 +53,7 @@ WHOLE_PACKET, GIVEN_ADDRESS, PROBLEM = 0, 3, 8  # fields of the y requests
 SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 
+GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+G and Ctrl+L
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
              "profile": "profile", "myprofile": "profile"}  # keyword -> its page in web.py
 CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
@@ -86,6 +88,7 @@ class Link:
         self.known = set()       # locked messages the relay can already open
         self.visits = 0          # rooms entered so far
         self.limit = ""          # the limit of this account, see accounts.py
+        self.started = time.monotonic()  # for the Online Clock
         self.ignored = set()     # keys of the people whose lines this member does not want to see in chat rooms
         self.picked = ""         # the person last chosen in the list of a chat room
         self.inviting = b""      # the first pieces of an invitation to Buddy Chat
@@ -141,10 +144,10 @@ class Link:
         return out + self.flush()
 
     def _keys(self, names: bytes) -> bytes:
-        members, out = self._members(), b""
+        members, out, helper = self._members(), b"", self.hub.bot
         for name in names.decode("latin-1").split("\0")[:sealed.MAX_PEOPLE]:
             if name:
-                public = self.post.get_key(name) if name in members else None
+                public = self.post.get_key(name) if name in members else helper.key.public if helper and helper.is_called(name) else None
                 out += b"\2" + public if public else b"\1" if name in members else b"\0"
         return out
 
@@ -311,6 +314,14 @@ class Link:
             return self._button(body)
         if token == b"f1":
             return self._form(body)
+        if token == b"f2" and (form := raw[-3:].hex()) in (*pages.FORMS, *pages.BUDDY_FORMS):
+            return self._show_form(form, b"", clicked=True)  # a menu entry without a window to wait for
+        if token == b"ur":
+            return self._favorite(body)
+        if token == LOCATE:
+            return self._locate((self._fields(body)["text"] or [""])[0])
+        if token in (chat.LOOK_UP, GET_PROFILE):
+            return self._look_up((self._fields(body)["text"] or [""])[0])
         if token == chat.ENTER:
             return self._enter((self._fields(body)["text"] or [""])[0])
         if token == chat.INVITE:
@@ -468,22 +479,38 @@ class Link:
 
     def _keyword(self, body: bytes) -> bytes:
         fields = self._fields(body)
-        keyword = (fields["text"] or [""])[0]
+        keyword = (fields["text"] or [""])[0] or self._typed(fields)
         if url := web.address(keyword):
             return self._stream(web.open_browser(url), secret=True)
         return self._open(keyword, fields.get(windows.RESPONSE_ID, b""))
+
+    @staticmethod
+    def _typed(fields: dict) -> str:
+        """What a hot key or a favorite place holds."""
+        return fields.get(fdo.ADDRESS, b"").decode("latin-1").strip(" \0")
+
+    def _favorite(self, body: bytes) -> bytes:
+        """A favorite place that is not a web page: aol://1722:KEYWORD, or a number that only AOL's servers knew."""
+        address = self._typed(self._fields(body))
+        self.record({"dir": "note", "type": "favorite", "payload": address})
+        kind, _, rest = address.partition(":")[2].partition(":")
+        if kind == "//1722":
+            return self._open(rest)
+        title, keyword = pages.PLACES.get(rest, ("", ""))
+        return self._open(keyword) if keyword else b"".join(map(self._stream, pages.not_available(title)))
 
     def _form(self, body: bytes) -> bytes:
         """AOL asks for a window it does not have itself, by number. Only requests from a
         click carry a response id; the others are made in the background."""
         fields = self._fields(body)
-        form = fields.get(fdo.DE_DATA, b"")[-3:].hex()
+        return self._show_form((fields.get(fdo.DE_DATA) or fields.get(fdo.ADDRESS, b""))[-3:].hex(), fields.get(windows.RESPONSE_ID, b""))
+
+    def _show_form(self, form: str, response_id: bytes, clicked: bool = False) -> bytes:
         self.record({"dir": "note", "type": "form", "payload": form})
         if form in pages.BUDDY_FORMS:
             return self._stream(fdo.stream(fdo.atom(fdo.BUDDY_ACTION, bytes([pages.BUDDY_FORMS[form]])),
                                            fdo.atom(fdo.WAIT_OFF)))
-        response_id = fields.get(windows.RESPONSE_ID, b"")
-        if not response_id:
+        if not response_id and not clicked:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         if self._known(keyword := pages.FORMS.get(form, ("", ""))[1]):
             return self._open(keyword, response_id)
@@ -546,6 +573,30 @@ class Link:
             text = (f"You no longer see what {other.name} says. Click Ignore again to undo this."
                     if chat.key(other.name) in self.ignored else f"You see what {other.name} says again.")
         return out + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+
+    def _locate(self, name: str) -> bytes:
+        """Where a member is: only what the Buddy List or the list of rooms would show as well."""
+        shown = self._members().get(accounts.key(name)) or chat.clean(name, 16)
+        with self.hub.lock:
+            mine = self.hub.sessions.get(accounts.key(self.name))
+            online = bool(mine and mine.reach(name))
+        text = f"{shown} is not signed on right now."
+        if online:
+            room = next((place[0].name for link, place in list(self.rooms.places.items()) if accounts.key(link.name) == accounts.key(name)), "")
+            text = f"{shown} is online" + (f", in the chat room {room}." if room and chat.public(room) else ".")
+        return self._stream(windows.close("locate")) + self._stream(windows.page("locate", "Locate Member Online", text))
+
+    def _look_up(self, name: str) -> bytes:
+        """The profile of any member, or of the bot."""
+        helper = self.hub.bot
+        found = self._members().get(accounts.key(name)) or (helper.name if helper and accounts.key(helper.name) == accounts.key(name) else None)
+        out = self._stream(windows.close("memberprofile"))
+        if not found:
+            return out + self._stream(chat.member_window(f"There is no member called {chat.clean(name, 16)}." if name else ""))
+        self.picked = found
+        return out + self._stream(windows.close("person")) + self._stream(
+            windows.page("person", found, self.hub.profile(found, self.name) or f"{found} has not written a profile.",
+                         [] if accounts.key(found) == accounts.key(self.name) else [("Send Message", chat.WRITE)]), secret=True)
 
     def _person(self, name: str) -> bytes:
         """The profile of somebody in the same room."""
@@ -737,6 +788,14 @@ class Link:
                 return self._room_list(response_id)
             if key == "chatnow":
                 return self._chat_now()
+            if key == "memberprofile":
+                return self._stream(windows.close(key)) + self._stream(chat.member_window("", response_id))
+            if key == "onlineclock":
+                minutes = int(time.monotonic() - self.started) // 60
+                text = f"It is {time.strftime('%H:%M on %B %d, %Y')} on this server.\n\nYou have been online for {minutes} minute{'s' * (minutes != 1)}."
+                return self._stream(windows.close(key)) + self._stream(windows.page(key, "Online Clock", text, (), response_id))
+            if key in pages.MISSING:
+                return b"".join(map(self._stream, pages.not_available(pages.MISSING[key], response_id)))
             if key in OWN_WINDOWS:
                 return self._stream(fdo.stream(OWN_WINDOWS[key], fdo.atom(fdo.WAIT_OFF)))
             if key in OWN_PAGES or key in found.names:
@@ -753,7 +812,7 @@ class Link:
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in (*CHAT_LIST, "chatnow", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "chatnow", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.
@@ -933,6 +992,8 @@ def main():
                         help="settings for mail to and from the internet; off without this file (see internet.py)")
     parser.add_argument("--web", type=web.mode, default=web.OFF, metavar="MODE",
                         help="web pages for members: off (default), live, or a year from 1996 on for saved pages")
+    parser.add_argument("--bot", nargs="?", const=bot.NAME, metavar="NAME",
+                        help=f"a chat bot who is always online for instant messages (default name: {bot.NAME})")
     parser.add_argument("--cert", type=Path, help="certificate file: accept only encrypted connections")
     parser.add_argument("--key", type=Path, help="private key that goes with --cert")
     args = parser.parse_args()
@@ -942,6 +1003,8 @@ def main():
     members = accounts.Accounts(args.accounts)
     if not members.load():
         print("no accounts yet, so nobody can sign on: python accounts.py add NAME", flush=True)
+    if args.bot and (not accounts.NAME.fullmatch(args.bot) or accounts.key(args.bot) in members.load()):
+        parser.error(f"the bot cannot be called {args.bot}: a member has that name, or it is not a screen name")
     post = mail.Mail(args.mail)
     if args.internet_mail.exists():
         try:
@@ -951,6 +1014,9 @@ def main():
     with Server((args.host, args.port), args.log, tls, members, oscar.Hub(args.buddies),
                 post, web.Web(args.web), myaol.Favorites(myaol.FILE)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
+        if args.bot:
+            server.hub.bot = bot.Bot(server.hub, args.bot, bot.KEY_FILE if tls else None, key_of=post.get_key)
+            print(f"{args.bot} is online and answers instant messages", flush=True)
         if post.internet:
             print("mail to and from the internet is on", flush=True)
             post.internet.start()

@@ -70,14 +70,14 @@ To add or remove the sounds later, run it again with the box ticked or empty.
 **Undo** puts AOL's files back exactly and removes the addresses, the shortcut and the sounds. The `hosts` file as it was
 the first time is kept as `hosts.old`.
 
-AOL 7.0 revisions 4114.540 (UK) and 4114.566 (US) have been tested with the server. If the
+AOL 7.0 revisions 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) have been tested with the server. If the
 program says your version was not tried yet, please report whether sign-on works. The About
 item in the Help menu shows the revision.
 
 ### By hand instead
 
 1. Close AOL. Find `tool\sec.cct` in AOL's folder, usually `C:\Program Files\America Online 7.0`
-   (US) or `C:\Program Files\AOL 7.0` (UK). Copy it to the computer with Python, and keep a
+   (US) or `C:\Program Files\AOL 7.0` (UK and Canada). Copy it to the computer with Python, and keep a
    spare copy.
 2. Run `python patch_client.py <path to the copied sec.cct>`. Add `--check` to only look. It
    changes nothing if it is not certain.
@@ -92,7 +92,9 @@ item in the Help menu shows the revision.
 ## 5. Sign on
 
 1. In AOL, choose **Existing Member** as the screen name and **ISP/LAN Connection** as
-   the location, then **Sign On**.
+   the location, then **Sign On**. If the list of locations is empty, as in the Canadian version, click
+   **Setup**, **Expert Setup**, choose **TCP/IP: LAN or ISP** and click **Next** twice.
+   If AOL offers to install its media player files the first time, choose **Yes** and wait a few minutes.
 2. Enter the screen name and password from step 2. From the next sign-on, the name is in
    AOL's own list with a password box below it. AOL may offer to store the password on
    that PC; Cancel skips it.
@@ -117,6 +119,14 @@ folder; the text of instant messages is never saved. **Setup**, then **Preferenc
 which is not in the list of rooms. Whoever opened it has an **Eject** button there; the person removed can only come back
 if the owner invites them again.
 
+**A chat bot.** Start the server with `--bot`, and a buddy called CleverKid is always online (`--bot NAME` picks another name, which
+no member may have). New members find it in their Buddy List
+at their first sign-on and can remove it; others can add it, or just write to it: small talk, hangman, trivia, jokes, sums. `home` lists what it does.
+It behaves like the bots people chatted with in 2001, but only follows rules: it uses no AI service and sends nothing anywhere.
+Messages to and from it are encrypted on the way for members set up with encryption, but it runs on the server, so you could still read them, and it tells people so. The conversation is
+not saved. What they ask it to remember, such as a name, is kept in `buddies` until they type `forget me`. With encryption
+its key is in `bot.key`: keep that file, or members get a warning that its key has changed.
+
 **Notify AOL** in an instant message window (US build) reports the writer to you, in `buddies/reports.txt`. The message
 itself is not in it. `accounts.py` can remove an account.
 
@@ -134,7 +144,7 @@ a random room where people are.
 again to undo it. To also stop instant messages, use **Setup**, **Preferences** (or **Settings**), **Privacy** in the Buddy List.
 
 **Profiles.** Keyword `profile` opens a page to write one, up to 500 characters. Others see it when they double-click
-your name in a chat room. It is kept in the `buddies` folder, and you can read it.
+your name in a chat room, or press Ctrl+G and type your name. It is kept in the `buddies` folder, and you can read it.
 
 **Slingo.** Keyword `slingo` opens a chat room for the game and a page on where to find it. The game is not included.
 

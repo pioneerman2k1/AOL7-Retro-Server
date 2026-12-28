@@ -94,7 +94,7 @@ API DWORD crc32(const BYTE *data, DWORD size) {
 /* 1 if this build has signed on to the server before; "data" must have the flag on. */
 static BOOL tested(const BYTE *data, DWORD size) {
     DWORD crc = crc32(data, size);
-    return crc == CRC_UK_540 || crc == CRC_US_566;
+    return crc == CRC_UK_540 || crc == CRC_US_566 || crc == CRC_CA_68A;
 }
 
 /* Returns NULL when done, or what went wrong. Nothing is changed then. */
@@ -517,7 +517,8 @@ static void run(HWND window, BOOL undo) {
     else if (count == 1 && encrypted) lstrcat(message, "\r\n\r\nAlways use Start AOL on the desktop: it does the encryption.");
     else if (count > 1) lstrcat(message, "\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
                                 "You need an account on each of them.");
-    lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On.");
+    lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On. "
+                     "No such location in the list? Click Setup, Expert Setup, and choose TCP/IP.");
     if (silent) lstrcat(message, "\r\n\r\nThe dial-up sounds were not changed. "), lstrcat(message, silent);
     if (!known) lstrcat(message, "\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works.");
     say(window, message);

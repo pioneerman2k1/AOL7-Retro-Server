@@ -252,6 +252,58 @@ class LinkTests(unittest.TestCase):
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
 
+    def ask(self, token, atoms):
+        return [f.payload for f in frames(signed_on().feed(client(17, p3.DATA, token + b"\0\0" + atoms)))[1:]]
+
+    def test_every_menu_entry_leads_somewhere(self):
+        link = signed_on()
+        for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values(), *(("", k) for k in pages.ALIASES.values())):
+            if keyword and keyword != "invitations":
+                self.assertTrue(link._known(keyword), keyword)
+            self.assertTrue(title or keyword)
+
+    def test_hot_keys_and_favorite_places(self):
+        a, news = fdo.atom, pages.load("news", "Tester")[1].encode()
+        hot_key = fdo.stream(a(windows.RESPONSE_ID, b"\0\0\0\7"), a(fdo.ADDRESS, b"What's New"))
+        self.assertIn(news, self.ask(b"Kk", hot_key)[-1])
+        self.assertIn(news, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, b"aol://1722:new")))[-1])
+        for address, title in ((b"aol://1722:lottery", b"National Lottery"), (b"aol://1391:44-53349", b"AOL Visa"), (b"aol://1391:45-51525", b"Partnership Area"), (b"aol://1722:reminder", b"Gift Reminder"), (b"aol://9:1", b"This part of AOL"), (b"", b"This part")):
+            self.assertIn(title, self.ask(b"ur", fdo.stream(a(fdo.ADDRESS, address)))[-1])
+
+    def test_menu_entries_of_the_canadian_build(self):
+        clock = fdo.stream(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\7"), fdo.atom(fdo.ADDRESS, b"-Mn"))
+        self.assertIn(b"You have been online for 0 minutes", self.ask(b"f1", clock)[-1])
+        self.assertIn(fdo.atom((73, 0), b"\7"), self.click("2cfa2b")[-1])
+        self.assertIn(b'"Billing" is not available', self.click("2cfa2a")[-1])
+
+    def test_menu_entries_that_send_only_a_number(self):
+        link = signed_on()
+        self.assertIn(b'"Calendar" is not available', link._token(b"f2", b"", b"\0\x2c\xf5\xbe"))
+        self.assertIn(fdo.atom((73, 0), b"\7"), link._token(b"f2", b"", b"\0\x2c\xf1\xd8"))
+
+    def test_looking_up_a_profile(self):
+        self.assertIn(b"Type a screen name", self.click("29cb31")[-1])
+        link = signed_on()
+        link._members = lambda: {"tester": "Tester"}
+        link.hub.write("Tester", "I like modems")
+        self.assertIn(b"I like modems", link._look_up("tes ter"))
+        self.assertIn(b"no member called Nobody", link._look_up("Nobody"))
+
+    def test_locating_a_member(self):
+        link, hub, other = signed_on(), oscar.Hub(), signed_on()
+        link.hub = hub
+        self.assertIn(b"Ann is not signed on", link._locate("Ann"))
+        for name in ("Tester", "Ann"):
+            session = oscar.Session(hub, name, lambda data: None)
+            session.start()
+            session.ready = True
+        self.assertIn(b"Ann is online.", link._locate("Ann"))
+        other.name, other.rooms = "Ann", link.rooms
+        link.rooms.enter(other, "Lobby")
+        self.assertIn(b"in the chat room Lobby", link._locate("ann"))
+        with unittest.mock.patch.object(hub, "blocks", lambda owner, who: owner == "Ann"):
+            self.assertIn(b"not signed on", link._locate("Ann"))
+
     def test_us_buddy_buttons_use_what_aol_has(self):
         for form, action in (("2c9322", 7), ("2ceeae", 16)):
             self.assertEqual(self.click(form), [b"aT" + fdo.stream(fdo.atom((73, 0), bytes([action])),

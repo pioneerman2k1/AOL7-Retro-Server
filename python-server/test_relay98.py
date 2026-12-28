@@ -17,6 +17,7 @@ import zlib
 from pathlib import Path
 
 import accounts
+import bot
 import fdo
 import files
 import mail
@@ -703,6 +704,27 @@ class LockedMailTests(unittest.TestCase):
         session.feed(b"\x2a\1\0\0\0\0")
         session.ready = True
         return session, got
+
+    def test_the_bot_can_read_what_is_for_it(self):
+        seen, hub = self.spy(), self.server.hub
+        seed = self.folder / "bot.key"
+        hub.bot = bot.Bot(hub, seed_file=seed, delay=0, key_of=self.post.get_key)
+        self.addCleanup(hub.sessions.pop, "cleverkid")
+        self.addCleanup(setattr, hub, "bot", None)
+        self.assertEqual(hub.bot.key.public, bot.load_key(seed).public)  # the same after a restart
+        ann, _ = self.talkers()
+        sent, snac = [], hub.sessions["ann"].snac
+        hub.sessions["ann"].snac = lambda family, kind, data=b"", request=0: (sent.append(data), snac(family, kind, data, request))
+        ann.say("CleverKid", im("<HTML>what is 12 x 12</HTML>"))
+        name, said = ann.hears()
+        self.assertEqual(name, "CleverKid")
+        self.assertIn(b"<HTML>144.", said)
+        self.assertNotIn(b"Not encrypted", said)
+        self.assertFalse(any(b"12 x 12" in data for data in seen))
+        self.assertFalse(any(b"144." in data for data in sent))
+        hub.bot.key_of = lambda name: None
+        ann.say("CleverKid", im("what is 5 x 5"))
+        self.assertIn(b"[Not encrypted]</B> <HTML>25.", ann.hears()[1])
 
     def test_with_someone_who_has_no_relay(self):
         ann, _ = self.talkers()

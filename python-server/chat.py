@@ -16,6 +16,7 @@ NUMBERED = re.compile(r"(?i)(lobby|slingo)(\d{1,3})")  # of a key
 MOST = 23        # people in one room
 MAX_NAME = 20    # characters in a room's name
 MAX_LINE = 200   # characters in one line
+LOOK_UP = b"zV"  # our own token: show the profile of the member typed in
 ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
 NOW, IGNORE, EJECT = b"zC", b"zG", b"zE"  # "Chat Now" in the list of rooms, and "Ignore" and "Eject" for a person
 PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Send Message" in the window that opens
@@ -311,24 +312,39 @@ def message_window(name: str) -> bytes:
 
 def list_window(rooms: list, message: str = "", response_id: bytes = b"", only_public: bool = False) -> bytes:
     """Which rooms there are, and a field to enter one."""
-    a, yes = fdo.atom, b"\1"
     lines = [message, ""] if message else []
     lines += [f"{name} ({people} {'person' if people == 1 else 'people'})" for name, people in rooms]
     lines += ["", "Type the name of a room and click Enter." + ("" if only_public else " A new name opens a new room.")]
-    go = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, ENTER), a(windows.CONTEXT_TAG, TYPED_TAG),
+    now = fdo.atom(fdo.START_WAIT) + fdo.atom(windows.SEND_TOKEN_ARG, NOW)
+    return _question("chatlist", "Chat Rooms", lines, 10, "Room:", LOBBY, MAX_NAME, "Enter", ENTER, response_id, [("Chat Now", now)])
+
+
+def member_window(message: str = "", response_id: bytes = b"") -> bytes:
+    """A field for the screen name of a member whose profile to show."""
+    lines = [*([message, ""] if message else []), "Type a screen name to see that member's profile."]
+    return _question("memberprofile", "Member Profile", lines, 4, "Name:", "", 16, "OK", LOOK_UP, response_id)
+
+
+def _question(key: str, title: str, lines: list, height: int, label: str, typed: str, longest: int, button: str, token: bytes,
+              response_id: bytes, more=()) -> bytes:
+    """A window with text, a field, and a button that sends ``token`` with what was typed. ``more``: (label, action) of others."""
+    a, yes = fdo.atom, b"\1"
+    go = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, TYPED_TAG),
                     a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
     body = windows.text_bytes("\n".join(lines))
     atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
-    atoms += [a(windows.PRESET_GID, windows.window_id("chatlist")),
-              a(windows.START_OBJECT, bytes([windows.WINDOW]) + b"Chat Rooms"),
+    atoms += [a(windows.PRESET_GID, windows.window_id(key)),
+              a(windows.START_OBJECT, bytes([windows.WINDOW]) + title.encode()),
               a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
-              a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, 10]))]
+              a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, height]))]
     atoms += [a(windows.APPEND, body[i:i + windows.TEXT_CHUNK]) for i in range(0, len(body), windows.TEXT_CHUNK)]
+    others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + text.encode()),
+                                                         a(windows.SELECT_ACTION, action))]
     return fdo.stream(
         *atoms, a(windows.END_DATA),
-        a(windows.START_SIBLING, bytes([windows.EDIT]) + b"Room:"), a(windows.TAG, TYPED_TAG),
-        a(windows.SIZE, bytes([MAX_NAME + 4, 1]) + MAX_NAME.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
-        a(windows.WRITABLE, yes), a(windows.APPEND, LOBBY.encode()), a(windows.END_DATA),
-        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Enter"), a(windows.DEFAULT, yes),
-        a(windows.SELECT_ACTION, go), a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Chat Now"),
-        a(windows.SELECT_ACTION, fdo.atom(fdo.START_WAIT) + a(windows.SEND_TOKEN_ARG, NOW)), a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))
+        a(windows.START_SIBLING, bytes([windows.EDIT]) + label.encode()), a(windows.TAG, TYPED_TAG),
+        a(windows.SIZE, bytes([longest + 4, 1]) + longest.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
+        a(windows.WRITABLE, yes), *([a(windows.APPEND, typed.encode())] if typed else []), a(windows.END_DATA),
+        a(windows.START_SIBLING, bytes([windows.BUTTON]) + button.encode()), a(windows.DEFAULT, yes),
+        a(windows.SELECT_ACTION, go), *others, a(windows.END_OBJECT),
+        a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))

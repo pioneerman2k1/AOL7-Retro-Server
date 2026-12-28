@@ -25,7 +25,7 @@ from pathlib import Path
 
 FILE = Path(__file__).with_name("accounts.json")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9 ]{2,15}")
-RESERVED = {"newuser", "guest", "existingmember", "aol"}  # names AOL itself sends, and the one that signs return receipts
+RESERVED = {"newuser", "guest", "existingmember", "aol", "cleverkid"}  # names AOL itself sends, the one that signs return receipts, and bot.py
 LIMITS = ("kids", "teen")
 MIN_PASSWORD, MAX_PASSWORD = 6, 16  # the password box in AOL holds 16
 MAX_FAILURES, WINDOW = 10, 15 * 60  # per screen name; WINDOW in seconds

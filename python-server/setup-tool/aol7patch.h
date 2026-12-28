@@ -17,3 +17,4 @@
 /* CRC-32 of the original sec.cct of builds that signed on; patch_client.py has the same list */
 #define CRC_UK_540 0xAE554E8C
 #define CRC_US_566 0x140075EB
+#define CRC_CA_68A 0x8689F6C9

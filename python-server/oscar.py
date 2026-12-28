@@ -22,7 +22,8 @@ FAMILIES = {1: 3, 2: 1, 3: 1, 4: 1, 9: 1, 0x13: 3}  # family -> version
 MAX_ITEMS, MAX_ITEM, MAX_MESSAGE, MAX_PROFILE = 1000, 1024, 8000, 4096
 MAX_BUFFER = 70000  # one full FLAP frame
 REPORTS, MAX_REPORTS, MAX_COMMENT, MAX_NAME = "reports.txt", 1_000_000, 1000, 97
-BUDDY, DENY, MODE = 0, 3, 4  # kinds of list items
+BUDDY, GROUP, DENY, MODE = 0, 1, 3, 4  # kinds of list items
+MEMBERS = 0xC8  # in a group: the numbers of what is in it
 PERMIT = 2
 NOT_ONLINE, NOT_SENT, NOT_SUPPORTED, TOO_LONG = 4, 5, 8, 0x0A  # error codes
 MEMBER, AWAY = 0x04, 0x20  # who someone is: without MEMBER, AOL warns of "an Internet user"
@@ -78,6 +79,7 @@ def read_words(data: bytes) -> str:
     return found
 
 
+KEPT = ("json", "profile", "bot")  # files of a member: buddy list, profile, what bot.py remembers
 MOST_WRITTEN = 500  # characters in a profile written at keyword: profile
 
 
@@ -89,6 +91,7 @@ class Hub:
         self.lock = threading.RLock()
         self.sessions = {}  # key -> Session
         self.profiles = {}  # key -> what was written at keyword: profile, if there is no folder
+        self.bot = None     # bot.Bot, if there is one
         self.lists = {}     # key -> {(group, id): [name, kind, data]}
 
     def items(self, name: str) -> dict:
@@ -99,6 +102,15 @@ class Hub:
                 self.lists[k] = {(g, i): [n, kind, bytes.fromhex(d)] for g, i, n, kind, d
                                  in json.loads(path.read_text(encoding="utf-8"))}
         return self.lists[k]
+
+    def welcome(self, name: str):
+        """Give a member who never had a buddy list one with the bot in it. Whoever removes the bot does not get it back."""
+        k = key(name)
+        if not self.bot or k == key(self.bot.name) or k in self.lists or self.folder and (self.folder / f"{k}.json").exists():
+            return
+        self.lists[k] = {(0, 0): ["", GROUP, tlv(MEMBERS, b"\0\1")], (1, 0): ["Buddies", GROUP, tlv(MEMBERS, b"\0\1")],
+                         (1, 1): [self.bot.name, BUDDY, b""]}
+        self.save(name)
 
     def online(self, name: str) -> list:
         """The buddies this member can see now."""
@@ -139,10 +151,10 @@ class Hub:
             os.replace(temporary, path)
 
     def keeps(self, name: str) -> bool:
-        return any(self.folder and (self.folder / f"{key(name)}.{kind}").exists() for kind in ("json", "profile"))
+        return any(self.folder and (self.folder / f"{key(name)}.{kind}").exists() for kind in KEPT)
 
     def forget(self, name: str):
-        for kind in ("json", "profile"):
+        for kind in KEPT:
             (self.folder / f"{key(name)}.{kind}").unlink(missing_ok=True)
 
     def save(self, name: str):
@@ -206,6 +218,7 @@ class Session:
             old = self.hub.sessions.get(key(self.name))
             if self.hub.folder and not old:
                 self.hub.lists.pop(key(self.name), None)  # read it again: accounts.py may have erased it
+            self.hub.welcome(self.name)
             self.hub.sessions[key(self.name)] = self
             if old:  # signed on again elsewhere
                 old.leave()
