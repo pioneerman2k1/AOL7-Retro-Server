@@ -90,7 +90,9 @@ PLACES = {
 }
 # Keywords that AOL's own menus use, for what this server does not have.
 MISSING = {"hobbies": "Hobbies", "reminder": "Gift Reminder", "teens": "Teens", "preferences": "Preferences", "lottery": "National Lottery", "friend": "Sign on a Friend", "aollive": "AOL Live", "calendar": "Calendar", "memberrewards": "Member Rewards", "perks": "Member Perks", "billing": "Billing"}
-BUDDY_FORMS = {"2c9322": 7, "2cf1d8": 7, "2cfa2b": 7, "2ceeae": 16}  # show the Buddy List (US, UK, Canada), write an instant message (US)
+# Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada), and writing an instant message (US).
+# The keywords are those of server.OWN_WINDOWS.
+OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist", "2ceeae": "im"}
 
 
 def keywords() -> list:

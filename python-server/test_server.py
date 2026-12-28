@@ -12,6 +12,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import chat
 import fdo
 import names
 import oscar
@@ -305,9 +306,9 @@ class LinkTests(unittest.TestCase):
             self.assertIn(b"not signed on", link._locate("Ann"))
 
     def test_us_buddy_buttons_use_what_aol_has(self):
-        for form, action in (("2c9322", 7), ("2ceeae", 16)):
-            self.assertEqual(self.click(form), [b"aT" + fdo.stream(fdo.atom((73, 0), bytes([action])),
-                                                                   fdo.atom(fdo.WAIT_OFF))])
+        # writing a message must not depend on the Buddy List being open, as its own action (73,0) 16 does
+        for form, atom in (("2c9322", fdo.atom((73, 0), b"\7")), ("2ceeae", fdo.atom(fdo.INVOKE_LOCAL, chat.NEW_MESSAGE))):
+            self.assertEqual(self.click(form), [b"aT" + fdo.stream(atom, fdo.atom(fdo.WAIT_OFF))])
 
     def test_form_signs_on_only_with_the_right_password(self):
         link = Link(members=OneMember())

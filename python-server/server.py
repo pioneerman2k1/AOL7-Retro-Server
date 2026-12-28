@@ -314,7 +314,7 @@ class Link:
             return self._button(body)
         if token == b"f1":
             return self._form(body)
-        if token == b"f2" and (form := raw[-3:].hex()) in (*pages.FORMS, *pages.BUDDY_FORMS):
+        if token == b"f2" and (form := raw[-3:].hex()) in (*pages.FORMS, *pages.OWN_FORMS):
             return self._show_form(form, b"", clicked=True)  # a menu entry without a window to wait for
         if token == b"ur":
             return self._favorite(body)
@@ -507,9 +507,8 @@ class Link:
 
     def _show_form(self, form: str, response_id: bytes, clicked: bool = False) -> bytes:
         self.record({"dir": "note", "type": "form", "payload": form})
-        if form in pages.BUDDY_FORMS:
-            return self._stream(fdo.stream(fdo.atom(fdo.BUDDY_ACTION, bytes([pages.BUDDY_FORMS[form]])),
-                                           fdo.atom(fdo.WAIT_OFF)))
+        if form in pages.OWN_FORMS:
+            return self._stream(fdo.stream(OWN_WINDOWS[pages.OWN_FORMS[form]], fdo.atom(fdo.WAIT_OFF)))
         if not response_id and not clicked:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         if self._known(keyword := pages.FORMS.get(form, ("", ""))[1]):

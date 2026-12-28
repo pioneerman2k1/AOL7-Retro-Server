@@ -58,6 +58,7 @@ What happens on the wire:
    asks in the background and wants no window. `f2` + form number is a menu entry too. `ur` is a favorite place: (0,14) holds
    `aol://1722:KEYWORD`, or `aol://1391:` and a number (`PLACES`). A hot key is `Kk` with the word in (0,14). `ji` and `Ln` ask for a
    member's profile and where a member is. `K1` means the window is already open.
+   The US build's IM button asks for form `2ceeae`. The Buddy List's own action for it, (73,0) 16, does nothing while that list is closed.
 8. Closing AOL: `Uz`; it hangs unless the server sends `XS` + 00.
 9. `Tr` (`...a446`) comes about every 90 s; meaning unknown, needs no reply.
 
@@ -193,7 +194,7 @@ before connecting. Scripts cannot play sounds, so it also adds a small section t
 `tool\csl.cct`, which runs them; `setup-tool/dialup.c` explains how. Both files are the
 same in every build seen, apart from dates. `dialsound.py` computes the sound, so there
 is no recording to license.
-Tried on 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada, without undo) in Windows 98: steps, sound, cancel and undo. The
+Tried on 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) in Windows 98: steps, sound, cancel and undo. The
 US build of December 2001 was only checked file by file.
 
 AOL can also really dial: with a pretend modem on the serial port, `csl\aolnet.csl` waits
