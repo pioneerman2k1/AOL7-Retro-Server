@@ -315,6 +315,67 @@ class BuddyChatTests(ChatTests):
         self.assertIn(b"turned off", b"".join(self.invite(ann, "Bob Bee", "x")))
         self.assertIn(b"Nobody was invited", b"".join(self.invite(bob, "Ann", "x")))
 
+    def test_member_directory(self):
+        self.names.update(dan="Dan", eve="Eve")
+        self.limits.update(dan="teen", eve="kids")
+        ann, bob = self.join("Ann"), self.join("Bob Bee")
+        for name, text in (("Ann", "I like tea"), ("Bob Bee", "Trains,\nTEA and caf\xe9s"), ("Dan", "tea"), ("Eve", "tea")):
+            self.hub.write(name, text)
+        search = lambda words, link=ann: b"".join(self.send(link, chat.SEARCH, words))
+        got = search("tea")
+        self.assertIn(b"2 members found", got)  # not those with a limit
+        self.assertIn(b"\6Bob Bee: Trains, TEA and caf\xe9s", got)
+        self.assertEqual(ann.found, ["Ann", "Bob Bee"])
+        for words, count in (("bobbee", 1), ("BEE tea", 1), ("bee coffee", 0), ("ea", 0), ("trai", 1), ("CAF\xc9S", 1), ("cat", 0), (".*", 0), ("", 0)):
+            search(words)
+            self.assertEqual(len(ann.found) if words else 0, count, words)  # Cat wrote no profile
+        self.assertIn(b"Type words to look for", search(""))
+        self.assertIn(b'Nobody was found for "coffee"', search("coffee"))
+        search("trains")
+        got = b"".join(self.send(ann, chat.FOUND, b"\0\0"))
+        self.assertIn(windows.text_bytes("Trains,\nTEA"), got)
+        self.assertIn(b"Send Message", got)
+        for number in (b"\0\1", b"\xff\xff", b""):
+            self.send(ann, chat.FOUND, number)  # no such line, no error
+        for name in ("Ann", "Bob Bee"):
+            session = oscar.Session(self.hub, name, lambda data: None)
+            session.start()
+            session.ready = True
+        self.assertIn(b"Bob Bee (online): Trains", search("trains"))
+        self.hub.items("Bob Bee")[(0, 1)] = ["Ann", oscar.DENY, b""]
+        self.assertIn(b"Nobody was found", search("trains"))
+        self.assertNotIn(b"Bob Bee", b"".join(self.send(self.join("Eve"), chat.SEARCH, "trains")))
+        self.assertIn(b"turned off", search("tea", self.join("Eve")))
+
+    def test_member_directory_lists_only_so_many(self):
+        self.names.update({f"m{n}": f"M {n}" for n in range(chat.MOST_LISTED + 5)})
+        for name in list(self.names.values()):
+            self.hub.write(name, "x" * 490 + " tea")
+        ann = self.join("Ann")
+        got = b"".join(self.send(ann, chat.SEARCH, "tea"))
+        self.assertIn(b"58 members found", got)
+        self.assertEqual(len(ann.found), chat.MOST_LISTED)
+
+    def test_finding_a_room(self):
+        self.limits["cat"] = "teen"
+        ann, bob, cat = self.join("Ann", "Cat Lovers"), self.join("Bob Bee"), self.join("Cat")
+        self.invite(self.join("Dan"), "Bob Bee", "Cat Secrets")
+        self.heard(bob)  # his invitation
+        find = lambda words, link=bob: b"".join(self.send(link, chat.FIND, words))
+        got = find("cat")
+        self.assertIn(b"\6Cat Lovers (1 person)", got)
+        self.assertNotIn(b"Secrets", got)
+        self.assertEqual(bob.listed, ["Cat Lovers"])
+        self.assertEqual(self.send(bob, chat.GO_IN, b"\0\0")[-1], b"CA\2Bob Bee\0")
+        self.send(bob, chat.GO_IN, b"\0\x09")  # no such line
+        self.assertIn(b'no room with "dogs"', find("dogs"))
+        find("")
+        self.assertEqual(bob.listed, ["Lobby", "Cat Lovers"])
+        find("cat", cat)
+        self.assertEqual(cat.listed, [])  # a teen does not see rooms of members
+        self.limits["cat"] = "kids"
+        self.assertIn(b"turned off", find("lobby", self.join("Cat")))
+
     def test_choosing_a_person(self):
         ann, bob = self.join("Ann", "Lobby"), self.join("Bob Bee", "Lobby")
         self.join("Cat", "Den")

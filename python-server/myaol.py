@@ -65,7 +65,7 @@ class Me:
         if own and "text" in query:
             self.hub.write(self.name, query["text"][0])
             saved = "<p><b>Your profile was saved.</b></p>"
-        return sites.page("My Profile", f"{saved}<p>Up to {MOST_WRITTEN} characters. Others see them when they double-click your name in a chat room. The owner of the server can read them too, "
+        return sites.page("My Profile", f"{saved}<p>Up to {MOST_WRITTEN} characters. Others see them when they double-click your name in a chat room, and can find you by them in the Member Directory. The owner of the server can read them too, "
                                         "so leave out your address and phone number.</p>"
                                         f'<form action="profile"><textarea name="text" rows="8" cols="50">{html.escape(self.hub.written(self.name))}</textarea>'
                                         '<br><br><input type="submit" value="Save"></form>')

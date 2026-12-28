@@ -15,6 +15,7 @@ MAX_BUTTONS = 5
 MAX_LABEL = 10  # longer keywords get no button of their own accord
 UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen")  # shown in place of another page
 ALIASES = {"lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldice": "dice",
+           "members": "memberdirectory", "peopledirectory": "memberdirectory", "membersearch": "memberdirectory", "findachat": "chat", "chatsearch": "chat",
            # what AOL's own hot keys and favorite places ask for
            "new": "news", "whatsnew": "news", "giftshop": "shopping", "peoplefinder": "whitepages", "scoreboard": "sports", "traveldeals": "travel",
             "aolshop": "shopping", "aolsearch": "search", "researchandlearn": "research", "yell": "yellowpages",
@@ -27,7 +28,7 @@ FORMS = {
     # US build
     "2c9318": ("Mail Center", "mail"), "2c9364": ("Greetings", "greetings"), "2c9344": ("Newsletters", ""), "2c931d": ("Chat Now", "chatnow"),
     "2c931e": ("Find a Chat", "chat"), "2c931f": ("Start Your Own Chat", "chat"), "2c9320": ("Live Events", ""),
-    "29cb31": ("Member Profile", "memberprofile"), "2c9326": ("Member Directory", "memberprofile"), "2c9321": ("Message to Pager", ""),
+    "29cb31": ("Member Profile", "memberprofile"), "2c9326": ("Member Directory", "memberdirectory"), "2c9321": ("Message to Pager", ""),
     "2c9325": ("Create a Home Page", "hometown"), "2c9324": ("Groups", ""), "2c9323": ("Sign on a Friend", ""), "2c9327": ("Personals", "personals"),
     "2c9328": ("White Pages", "whitepages"), "2c9329": ("Yellow Pages", "yellowpages"), "2c930a": ("You've Got Pictures", ""),
     "2c9331": ("Calendar", ""), "2c936b": ("Car Buying", "auto"), "2ccf7a": ("Download Center", "download"), "2c932f": ("Government Guide", "whitehouse"),
@@ -45,9 +46,9 @@ FORMS = {
     "2ce2b9": ("My AOL", "myaol"), "2c67ce": ("Chat", "chat"), "2ca64c": ("Help With Keywords", "help"),
     "2cbf69": ("AOL Help", "help"), "2ceada": ("What's New", "news"), "2bf96b": ("Thesaurus", "thesaurus"), "2bb4b3": ("Dictionary", "dictionary"),
     "2d1b3b": ("Email Extras", "greetings"), "2d1b3c": ("Communications Centre", "chat"), "2c4a17": ("AOL Live", ""),
-    "2d233c": ("Groups", ""), "2bc03c": ("Conditions of Service", ""), "2d72fc": ("Guides and Hosts", ""), "2cbec2": ("People Directory", "memberprofile"),
+    "2d233c": ("Groups", ""), "2bc03c": ("Conditions of Service", ""), "2d72fc": ("Guides and Hosts", ""), "2cbec2": ("People Directory", "memberdirectory"),
     "2da78f": ("Banking", "money"), "2ce3c4": ("Travel Booking", "travel"), "2cbf6a": ("Classifieds", "craigslist"), "2da792": ("Gift Reminder", ""),
-    "2cbf6d": ("Greetings", "greetings"), "2ce3bf": ("Horoscopes", "horoscopes"), "2ce3c1": ("Maps", "maps"), "2cfef6": ("Member Interest Profiles", ""),
+    "2cbf6d": ("Greetings", "greetings"), "2ce3bf": ("Horoscopes", "horoscopes"), "2ce3c1": ("Maps", "maps"), "2cfef6": ("Member Interest Profiles", "memberdirectory"),
     "2da790": ("Reference Library", "reference"), "2da791": ("Shares", "quotes"), "2d1de3": ("TV Listings", "tvguide"), "2cf999": ("Parental Controls", "parentalcontrols"),
     "2d0fb8": ("All About the Internet", "internet"), "2c4eb1": ("Build Your Web Page", "hometown"), "2da794": ("Search", "search"),
     "2da793": ("Help With the Internet", "help"), "2cf5dc": ("Hometown", "hometown"), "2cf5be": ("Calendar", ""), "29ce27": ("Calendar", ""), "2cc2d0": ("Channels", "internet"),
@@ -55,7 +56,7 @@ FORMS = {
     "2cc25b": ("Mail Center", "mail"), "2cc25c": ("Mail Controls", ""), "2cc25d": ("Greetings", "greetings"), "2cc253": ("Chat", "chat"),
     "2cc248": ("Chat Now", "chatnow"), "2cc24d": ("Find a Chat", "chat"), "2cc24e": ("Start Your Own Chat", "chat"), "2cc24f": ("Live Events", ""),
     "2cc250": ("Message to Pager", ""), "2c9c66": ("Create a Home Page", "hometown"), "2c9c67": ("Groups", ""), "2cc251": ("Sign on a Friend", ""),
-    "2c9c6b": ("Member Directory", "memberprofile"), "2c9c6c": ("Personals", "personals"), "2cba4a": ("People Finder", "whitepages"),
+    "2c9c6b": ("Member Directory", "memberdirectory"), "2c9c6c": ("Personals", "personals"), "2cba4a": ("People Finder", "whitepages"),
     "2cb9d1": ("Shopping", "shopping"), "2cc252": ("Business Finder", "yellowpages"), "2cb7db": ("Calendar", ""), "2c9c71": ("Car Buying", "auto"),
     "2cb817": ("Classifieds", "craigslist"), "2cba45": ("Dictionary", "dictionary"), "2cba46": ("Horoscopes", "horoscopes"), "2cba47": ("Maps", "maps"),
     "2c9c88": ("Medical References", "webmd"), "2cb863": ("Movie Showtimes", "moviefone"), "2c9c8a": ("Personals", "personals"),
@@ -75,7 +76,7 @@ PLACES = {
     "44-53347": ("Using Favorite Places", "help"), "44-53348": ("AAdvantage", ""), "44-53349": ("AOL Visa", ""), "44-53350": ("Insider Savings", ""),
     "44-53351": ("Long Distance", ""), "44-53352": ("Member Rewards", ""), "44-53353": ("Sign on a Friend", ""), "44-53354": ("Address Book", ""),
     "44-53355": ("Buddy List", "buddylist"), "44-53357": ("Chat", "chat"), "44-53358": ("Groups", ""), "44-53359": ("Instant Messages", "im"),
-    "44-53360": ("People Directory", "memberprofile"), "44-53361": ("White Pages", "whitepages"), "45-42207": ("AOL@School", "learning"),
+    "44-53360": ("People Directory", "memberdirectory"), "44-53361": ("White Pages", "whitepages"), "45-42207": ("AOL@School", "learning"),
     "44-53362": ("Hometown", "hometown"), "44-53363": ("Find a Chat", "chat"), "44-53364": ("Horoscopes", "horoscopes"), "44-53365": ("Portfolios", "quotes"),
     "44-53366": ("Movies", "moviefone"), "44-53367": ("Music", "music"), "44-53369": ("National Weather", "weather"), "44-53370": ("Private Chat", "chat"),
     "44-53371": ("Sports Scores", "sports"), "44-53372": ("Stock Quotes", "quotes"), "44-53373": ("TV Listings", "tvguide"), "44-53374": ("US News", "usnews"),
@@ -101,7 +102,7 @@ def keywords() -> list:
 
 def listing() -> str:
     """The keywords that are not web sites, one per line. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "chat", "chat now", "mail", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "chat", "chat now", "member directory", "mail", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
 
 
 def chosen(text: str) -> list:

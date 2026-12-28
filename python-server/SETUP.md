@@ -132,19 +132,23 @@ itself is not in it. `accounts.py` can remove an account.
 
 **Address book.** AOL keeps it on each member's own computer. The server never sees it.
 
-**Chat rooms.** Click **Chat**, or use keyword `chat`. Type the name of a room: Lobby is always
+**Chat rooms.** Click **Chat**, or use keyword `chat`. Double-click a room, or type its name: Lobby is always
 there, and a new name opens a new room that anyone on the server can see and enter. A room
 ends when the last person leaves. What is said is not saved. `//roll` rolls two dice for all to see;
 `//roll-dice3-sides20` rolls three with 20 sides (up to 15 dice and 999 sides); keyword `dice` explains it, and `lol online` lists chat shorthand. `{S welcome` plays that sound
 for everyone in the room who has `welcome.wav` in their AOL folder. When the Lobby has 23 people, the next
 one lands in "Lobby 2"; a member's own room just says it is full. **Chat Now**, a button and a keyword, goes to
-a random room where people are.
+a random room where people are. **Find** lists the rooms with your words in their names. Private rooms are never listed.
 
 **Ignore**, under the list of people, hides what the chosen person says, for you only and until you sign off. Click it
 again to undo it. To also stop instant messages, use **Setup**, **Preferences** (or **Settings**), **Privacy** in the Buddy List.
 
 **Profiles.** Keyword `profile` opens a page to write one, up to 500 characters. Others see it when they double-click
 your name in a chat room, or press Ctrl+G and type your name. It is kept in the `buddies` folder, and you can read it.
+
+**Member Directory.** This entry in AOL's People menu, or keyword `member directory`, finds members by words in their screen names or
+profiles, and shows who is online. Only members who wrote a profile are listed, never accounts limited to kids or teens, nor
+people when one of the two has blocked the other. Kids' accounts cannot search.
 
 **Slingo.** Keyword `slingo` opens a chat room for the game and a page on where to find it. The game is not included.
 

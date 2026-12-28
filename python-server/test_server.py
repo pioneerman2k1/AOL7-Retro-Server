@@ -284,6 +284,8 @@ class LinkTests(unittest.TestCase):
 
     def test_looking_up_a_profile(self):
         self.assertIn(b"Type a screen name", self.click("29cb31")[-1])
+        for form in ("2c9326", "2cbec2", "2c9c6b"):  # US, UK, Canada
+            self.assertIn(b"Type words to look for", self.click(form)[-1])
         link = signed_on()
         link._members = lambda: {"tester": "Tester"}
         link.hub.write("Tester", "I like modems")

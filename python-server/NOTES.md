@@ -129,6 +129,9 @@ page before the room. Ignoring, dice and rooms like "Lobby 2" are done by the se
 Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file transfer. AOL sends `3Y` on the main connection, fields
 marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
 
+A list (object type 4) of the server's own holds buttons (type 6) as its lines. A double click on one runs its action, so each
+line sends its number. The list of rooms and the Member Directory work this way.
+
 Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 
 ## Mail

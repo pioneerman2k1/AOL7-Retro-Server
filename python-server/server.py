@@ -90,6 +90,8 @@ class Link:
         self.limit = ""          # the limit of this account, see accounts.py
         self.started = time.monotonic()  # for the Online Clock
         self.ignored = set()     # keys of the people whose lines this member does not want to see in chat rooms
+        self.listed = []         # the rooms in the list of rooms, as this member sees it
+        self.found = []          # the members found in the Member Directory
         self.picked = ""         # the person last chosen in the list of a chat room
         self.inviting = b""      # the first pieces of an invitation to Buddy Chat
         self.heard = deque()     # requests from the chat room and mailbox, from any thread
@@ -322,6 +324,16 @@ class Link:
             return self._locate((self._fields(body)["text"] or [""])[0])
         if token in (chat.LOOK_UP, GET_PROFILE):
             return self._look_up((self._fields(body)["text"] or [""])[0])
+        if token == chat.SEARCH:
+            return self._search((self._fields(body)["text"] or [""])[0])
+        if token == chat.FIND:
+            return self._open("chat") if self.me.kids else self._room_list(words=chat.clean((self._fields(body)["text"] or [""])[0], chat.MAX_NAME))
+        if token in (chat.FOUND, chat.GO_IN):
+            number = int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big")
+            shown = self.found if token == chat.FOUND else self.listed
+            if number >= len(shown):
+                return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+            return self._look_up(shown[number]) if token == chat.FOUND else self._enter(shown[number])
         if token == chat.ENTER:
             return self._enter((self._fields(body)["text"] or [""])[0])
         if token == chat.INVITE:
@@ -474,6 +486,7 @@ class Link:
         self.rooms.leave(self)
         self.heard.clear()
         self.draft = self.sending = self.upload = self.download = None
+        self.listed, self.found = [], []
         self.name = None
         return self._data(b"XS\0")
 
@@ -515,9 +528,16 @@ class Link:
             return self._open(keyword, response_id)
         return b"".join(self._stream(s) for s in pages.open_form(form, self.name, response_id))
 
-    def _room_list(self, response_id: bytes = b"", message: str = "") -> bytes:
+    def _room_list(self, response_id: bytes = b"", message: str = "", words: str = "") -> bytes:
+        """The rooms anyone can see, or those with all these words in their names."""
+        rooms = [room for room in self.rooms.list(self.limit == "teen") if chat.matches(words, room[0])]
+        if words:
+            message = f'Rooms with "{words}" in the name:' if rooms else f'There is no room with "{words}" in the name right now.'
+        if len(rooms) > chat.MOST_LISTED:
+            message = f"{message}\nOnly the first {chat.MOST_LISTED} of {len(rooms)} rooms are listed. Use Find for the others.".strip()
+        self.listed = [name for name, _ in rooms[:chat.MOST_LISTED]]
         return (self._stream(windows.close("chatlist"))
-                + self._stream(chat.list_window(self.rooms.list(self.limit == "teen"), message, response_id, self.limit == "teen")))
+                + self._stream(chat.list_window(rooms[:chat.MOST_LISTED], message, response_id, self.limit == "teen")))
 
     def _enter(self, name: str) -> bytes:
         if self.me.kids:
@@ -584,6 +604,32 @@ class Link:
             room = next((place[0].name for link, place in list(self.rooms.places.items()) if accounts.key(link.name) == accounts.key(name)), "")
             text = f"{shown} is online" + (f", in the chat room {room}." if room and chat.public(room) else ".")
         return self._stream(windows.close("locate")) + self._stream(windows.page("locate", "Locate Member Online", text))
+
+    def _directory(self, message: str = "", response_id: bytes = b"", entries=()) -> bytes:
+        if self.me.kids:
+            return self._stream(windows.page("site", "Member Directory", "The Member Directory is turned off for this screen name.", (), response_id))
+        return self._stream(windows.close("memberdirectory")) + self._stream(chat.directory_window(message, response_id, entries), secret=True)
+
+    def _search(self, words: str) -> bytes:
+        """Members with these words in their name or profile. Only those who wrote a profile are listed, nobody whose
+        account has a limit, and nobody who blocks this member or is blocked."""
+        words, found = chat.clean(words, chat.MAX_WORDS), []
+        if self.me.kids or not words:
+            return self._directory()
+        people = [account["name"] for account in self.members.load().values() if not account.get("limit")]
+        for name in people + ([self.hub.bot.name] if self.hub.bot else []):
+            profile = self.hub.profile(name, self.name)
+            if profile and chat.matches(words, name, profile):
+                with self.hub.lock:
+                    mine = self.hub.sessions.get(accounts.key(self.name))
+                    online = bool(mine and mine.reach(name))
+                found.append((not online, name.lower(), name, f"{name}{' (online)' * online}: {chat.clean(profile, chat.MAX_WORDS)}"))
+        found.sort()
+        more = f" The first {chat.MOST_LISTED} are listed." if len(found) > chat.MOST_LISTED else ""
+        self.found = [name for _, _, name, _ in found[:chat.MOST_LISTED]]
+        message = (f'{len(found)} member{"s" * (len(found) != 1)} found for "{words}".{more} Double-click a line to see the profile.'
+                   if found else f'Nobody was found for "{words}".')
+        return self._directory(message, entries=[entry for *_, entry in found[:chat.MOST_LISTED]])
 
     def _look_up(self, name: str) -> bytes:
         """The profile of any member, or of the bot."""
@@ -787,6 +833,8 @@ class Link:
                 return self._room_list(response_id)
             if key == "chatnow":
                 return self._chat_now()
+            if key == "memberdirectory":
+                return self._directory("", response_id)
             if key == "memberprofile":
                 return self._stream(windows.close(key)) + self._stream(chat.member_window("", response_id))
             if key == "onlineclock":
@@ -811,7 +859,7 @@ class Link:
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in (*CHAT_LIST, "chatnow", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "chatnow", "memberdirectory", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.
