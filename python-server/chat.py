@@ -17,7 +17,7 @@ MOST = 23        # people in one room
 MAX_NAME = 20    # characters in a room's name
 MAX_LINE = 200   # characters in one line
 ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
-NOW, IGNORE = b"zC", b"zG"  # "Chat Now" in the list of rooms, and "Ignore" for a person
+NOW, IGNORE, EJECT = b"zC", b"zG", b"zE"  # "Chat Now" in the list of rooms, and "Ignore" and "Eject" for a person
 PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Send Message" in the window that opens
 PICKED_ONE = b"\1"  # in place of a name: the person last picked
 INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
@@ -46,6 +46,11 @@ def proper(name: str) -> str:
     return (f"{base} {int(found[2])}" if found and int(found[2]) > 1 else base) or name
 
 
+def public(name: str) -> bool:
+    """Is this a room of the server, such as "Lobby 2"?"""
+    return re.sub(r" \d+$", "", proper(name)) in (LOBBY, SLINGO)
+
+
 def copies(name: str):
     """The room itself, then those to try when it is full."""
     yield name
@@ -62,6 +67,8 @@ class Room:
     def __init__(self, name: str):
         self.name = name
         self.people = {}  # number -> member
+        self.owner = ""   # key of whoever opened it, if it is private
+        self.ejected = set()  # keys of those whom only the owner can invite again
 
     def tell(self, payload: bytes):
         for member in self.people.values():
@@ -80,10 +87,11 @@ class Rooms:
         self.invited = {}  # number of an invitation -> (key of the guest, room)
         self.invitations = 0
 
-    def list(self) -> list:
+    def list(self, only_public: bool = False) -> list:
         """(name, people) for every room that is not private, the lobby first even when it is empty."""
         with self.lock:
-            found = {LOBBY: 0, **{room.name: len(room.people) for k, room in self.rooms.items() if k not in self.guests}}
+            found = {LOBBY: 0, **{room.name: len(room.people) for k, room in self.rooms.items()
+                                  if k not in self.guests and (public(room.name) or not only_public)}}
         return sorted(found.items(), key=lambda item: (not re.fullmatch(LOBBY + r"( \d+)?", item[0]),
                                                        [(int(n or 0), word) for n, word in re.findall(r"(\d+)|(\D+)", item[0].lower())]))
 
@@ -93,11 +101,12 @@ class Rooms:
             room = self.rooms.get(key(name))
             return room.name if room else proper(name)
 
-    def somewhere(self, member) -> str:
+    def somewhere(self, member, only_public: bool = False) -> str:
         """A room where people are talking, for "Chat Now", or the lobby. Not a full one, nor the one this member is in."""
         with self.lock:
             inside = self.places.get(member, (None, 0))[0]
-            found = [room.name for k, room in self.rooms.items() if k not in self.guests and room is not inside and len(room.people) < MOST]
+            found = [room.name for k, room in self.rooms.items() if k not in self.guests and room is not inside
+                     and len(room.people) < MOST and (public(room.name) or not only_public)]
         return secrets.choice(found or [LOBBY])
 
     def enter(self, member, name: str) -> str:
@@ -138,7 +147,7 @@ class Rooms:
         invitation}, or nothing if the room belongs to others."""
         with self.lock:
             place, inside = key(name), self.places.get(member, (None, 0))[0]
-            if proper(name) != name or key(name) in (key(LOBBY), key(SLINGO)) or NUMBERED.fullmatch(place) or place in self.rooms and self.rooms[place] is not inside:
+            if public(name) or place in self.rooms and self.rooms[place] is not inside:
                 return {}
             fresh = place not in self.rooms
             if fresh:
@@ -146,8 +155,11 @@ class Rooms:
         if fresh and not self.enter(member, name):
             return {}
         with self.lock:
+            if fresh:
+                self.rooms[place].owner = key(member.name)
             numbers = {}
             for guest in guests:
+                self.rooms[place].ejected.discard(guest)
                 if place in self.guests:
                     self.guests[place].add(guest)
                 self.invitations = self.invitations % 0xFFFFFF + 1
@@ -155,6 +167,28 @@ class Rooms:
                 numbers[guest] = self.invitations
             self.invited = {n: found for n, found in self.invited.items() if self.rooms.get(key(found[1].name)) is found[1]}
             return numbers
+
+    def owns(self, member) -> bool:
+        """Did this member open the private room they are in?"""
+        with self.lock:
+            room = self.places.get(member, (None, 0))[0]
+            return bool(room) and room.owner == key(member.name)
+
+    def barred(self, member, name: str) -> set:
+        """Keys of the people this member cannot invite to a room, because its owner ejected them."""
+        with self.lock:
+            room = self.rooms.get(key(name))
+            return set(room.ejected) if room and room.owner != key(member.name) else set()
+
+    def eject(self, member, other):
+        """Only for the owner of a private room."""
+        with self.lock:
+            room = self.places.get(member, (None, 0))[0]
+            if not room or room.owner != key(member.name) or self.places.get(other, (None, 0))[0] is not room or other is member:
+                return
+            room.ejected.add(key(other.name))
+            self.guests[key(room.name)].discard(key(other.name))
+        self.leave(other)
 
     def accept(self, member, number: int) -> str:
         """The name of the room this invitation is for, or "" if it is somebody else's or everybody has left the room."""
@@ -222,8 +256,8 @@ def invitation(sender: str, message: str, room: str, number: int) -> bytes:
     return windows.page(f"invitation{number}", "Buddy Chat Invitation", text, [("Go", JOIN + number.to_bytes(3, "big"))])
 
 
-def room_window(name: str, visit: int) -> bytes:
-    """The window for a room. ``visit`` comes back when it is closed."""
+def room_window(name: str, visit: int, owner: bool = False) -> bytes:
+    """The window for a room. Its owner can eject people. ``visit`` comes back when it is closed."""
     a, yes = fdo.atom, b"\1"
     send = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, SAY), a(windows.CONTEXT_TAG, TYPED_TAG),
                       a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER),
@@ -231,8 +265,12 @@ def room_window(name: str, visit: int) -> bytes:
                       a(windows.FOCUS), a(windows.END_CONTEXT))
     pick = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, PICKED), a(windows.CONTEXT_TAG, PEOPLE_TAG),
                       a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
-    ignore = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, IGNORE), a(windows.CONTEXT_TAG, PEOPLE_TAG),
-                        a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    buttons = []
+    for i, (label, token) in enumerate((("Ignore", IGNORE), ("Eject", EJECT))[:1 + owner]):
+        action = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, PEOPLE_TAG),
+                            a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+        buttons += [a(windows.START_SIBLING if i else windows.START_OBJECT, bytes([windows.BUTTON]) + label.encode()),
+                    a(windows.SELECT_ACTION, action)]
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
         a(windows.PRESET_GID, windows.window_id("chatroom")),
@@ -244,7 +282,7 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.COLUMN),
         a(windows.START_OBJECT, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 12])),
         a(windows.SELECT_ACTION, pick),
-        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"Ignore"), a(windows.SELECT_ACTION, ignore),
+        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW), *buttons, a(windows.END_OBJECT),
         a(windows.END_OBJECT),
         a(windows.END_OBJECT),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
@@ -256,10 +294,11 @@ def room_window(name: str, visit: int) -> bytes:
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
 
 
-def person_window(name: str, profile: str, me: bool, ignored: bool = False) -> bytes:
+def person_window(name: str, profile: str, me: bool, ignored: bool = False, owner: bool = False) -> bytes:
     """What a double click on somebody in the list opens."""
     text = profile or ("You have not written a profile yet. Keyword: profile" if me else f"{name} has not written a profile.")
-    return windows.page("person", name, text, [] if me else [("Send Message", WRITE), ("Stop Ignoring" if ignored else "Ignore", IGNORE + PICKED_ONE)])
+    buttons = [("Send Message", WRITE), ("Stop Ignoring" if ignored else "Ignore", IGNORE + PICKED_ONE), ("Eject", EJECT + PICKED_ONE)]
+    return windows.page("person", name, text, [] if me else buttons[:2 + owner])
 
 
 def message_window(name: str) -> bytes:
@@ -270,12 +309,12 @@ def message_window(name: str) -> bytes:
                       a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
-def list_window(rooms: list, message: str = "", response_id: bytes = b"") -> bytes:
+def list_window(rooms: list, message: str = "", response_id: bytes = b"", only_public: bool = False) -> bytes:
     """Which rooms there are, and a field to enter one."""
     a, yes = fdo.atom, b"\1"
     lines = [message, ""] if message else []
     lines += [f"{name} ({people} {'person' if people == 1 else 'people'})" for name, people in rooms]
-    lines += ["", "Type the name of a room and click Enter. A new name opens a new room."]
+    lines += ["", "Type the name of a room and click Enter." + ("" if only_public else " A new name opens a new room.")]
     go = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, ENTER), a(windows.CONTEXT_TAG, TYPED_TAG),
                     a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
     body = windows.text_bytes("\n".join(lines))

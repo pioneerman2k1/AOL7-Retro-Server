@@ -4,6 +4,9 @@ from pathlib import Path
 from unittest import mock
 
 import accounts
+import mail
+import myaol
+import oscar
 
 
 class AccountTests(unittest.TestCase):
@@ -27,6 +30,48 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.members.check("Retro Fan", "another one"), "Retro Fan")
         self.members.remove("RETROFAN")
         self.assertIsNone(self.members.check("Retro Fan", "another one"))
+
+    def run_tool(self, *words, typed=()):
+        """Run accounts.py with everything in the test's folder. Returns the error, if any."""
+        folder, answers = self.members.path.parent, iter(typed)
+        places = [f"--{k}={folder / n}" for k, n in (("file", "accounts.json"), ("buddies", "b"), ("mail", "mail.db"), ("favorites", "f.json"))]
+        with mock.patch("sys.argv", ["accounts.py", *words, *places]), mock.patch("builtins.input", lambda _: next(answers)), \
+                mock.patch("accounts.getpass.getpass", lambda _: "correct horse"), mock.patch("builtins.print"):
+            try:
+                accounts.main()
+            except SystemExit as error:
+                return str(error)
+        return ""
+
+    def test_removing_erases_everything(self):
+        folder = self.members.path.parent
+        self.members.set("Ann", "correct horse", new=True)
+        hub, post, liked = oscar.Hub(folder / "b"), mail.Mail(folder / "mail.db"), myaol.Favorites(folder / "f.json")
+        for name in ("Retro Fan", "Ann"):
+            hub.items(name)[(0, 1)] = ["Bob", oscar.DENY, b""]
+            hub.save(name)
+            hub.write(name, "hi")
+            liked.change(name, "nick", True)
+            post.set_key(name, b"k")
+        post.deliver("Retro Fan", "Ann", "one", b"x", mail.File(b"a.txt", b"data"))
+        post.deliver("Ann", "Retro Fan", "two", b"x")
+        self.assertIn("nothing was removed", self.run_tool("remove", "Retro Fan", typed=["ann"]))
+        self.assertTrue(post.keeps("Retro Fan") and "retrofan" in self.members.load())
+        self.members.remove("Retro Fan")  # as earlier versions did
+        self.assertIn("still here", self.run_tool("add", "RetroFan"))
+        self.assertEqual(self.run_tool("remove", "retrofan", typed=["Retro Fan"]), "")
+        for store in (hub, post, liked):
+            self.assertEqual((store.keeps("Retro Fan"), store.keeps("Ann")), (False, True))
+        self.assertEqual([row[3] for row in post.rows("Ann", "new")], ["two"])
+        self.assertEqual(post.db.execute("select count(*) from file").fetchone(), (0,))
+        self.assertIn("no account", self.run_tool("remove", "Retro Fan", "--yes"))
+        self.assertEqual(self.run_tool("add", "RetroFan"), "")
+        oscar.Session(hub, "RetroFan", lambda data: None).start()  # the running server had the old list in memory
+        self.assertEqual(hub.items("RetroFan"), {})
+        self.assertEqual(liked.get("RetroFan"), [])
+        self.assertEqual(self.run_tool("limit", "Ann", "teen"), "")
+        self.assertEqual(self.members.load()["ann"]["limit"], "teen")
+        post.db.close()
 
     def test_bad_names_and_passwords_are_refused(self):
         for name in ("ab", "1abc", "New User", "guest", "a" * 17, "a/b/c", "RetroFan"):

@@ -184,6 +184,17 @@ class Mail:
     def __del__(self):
         self.db.close()
 
+    def keeps(self, owner: str) -> bool:
+        with self.lock:
+            return any(self.db.execute(f"select 1 from {table} where owner=? limit 1", (key(owner),)).fetchone() for table in ("box", "member_key"))
+
+    def forget(self, owner: str):
+        """Erase a mailbox. What this member sent stays in the mailboxes of others."""
+        with self.lock, self.db:
+            for table in ("box", "member_key", "lock", "receipt"):
+                self.db.execute(f"delete from {table} where owner=?", (key(owner),))
+            self.db.execute("delete from message where id not in (select message from box)")
+
     def set_key(self, owner: str, public: bytes):
         with self.lock, self.db:
             self.db.execute("replace into member_key values (?,?)", (key(owner), public))

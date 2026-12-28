@@ -276,6 +276,45 @@ class BuddyChatTests(ChatTests):
         damaged = b"\1\1\x7f" + fdo.atom(fdo.END)
         self.assertIn(b"could not be read", ann._token(chat.INVITE, damaged, damaged))
 
+    def test_eject(self):
+        ann, bob, cat = map(self.join, ("Ann", "Bob Bee", "Cat"))
+        got = b"".join(self.invite(ann, "Bob Bee, Cat", "Den"))
+        self.assertIn(b"\x06Eject", got)
+        numbers = {who: self.number(who) for who in (bob, cat)}
+        for who in (bob, cat):
+            self.assertNotIn(b"\x06Eject", b"".join(self.send(who, chat.JOIN, numbers[who])))
+        self.assertIn(b"Only the person who opened", b"".join(self.send(bob, chat.EJECT, "Cat")))
+        self.assertIn(b"cannot eject yourself", b"".join(self.send(ann, chat.EJECT, "Ann")))
+        self.assertIn(b"Click a name", b"".join(self.send(ann, chat.EJECT)))
+        self.assertIn(b"\x06Eject", b"".join(self.send(ann, chat.PICKED, "Bob Bee")))
+        self.heard(bob)
+        self.assertIn(b"CB\2", self.send(ann, chat.EJECT, chat.PICKED_ONE))
+        got = self.heard(bob)
+        self.assertIn(windows.close("chatroom"), got[0])
+        self.assertIn(b"removed you from the room Den", got[1])
+        self.assertNotIn(bob, self.rooms.places)
+        self.assertIn(b"or private", b"".join(self.send(bob, chat.JOIN, numbers[bob])))
+        self.assertIn(b"cannot be invited: Bob Bee", b"".join(self.invite(cat, "Bob Bee", "Den")))  # only Ann can
+        self.invite(ann, "Bob Bee", "Den")
+        self.assertEqual(self.send(bob, chat.JOIN, self.number(bob))[-1], b"CA\2Bob Bee\0")
+
+    def test_teen(self):
+        self.limits["ann"] = "teen"
+        ann, bob = self.join("Ann"), self.join("Bob Bee", "Den")
+        self.assertIn(b"rooms of the server", b"".join(self.send(ann, chat.ENTER, "Den")))
+        self.assertNotIn(ann, self.rooms.places)
+        shown = b"".join(self.send(ann, b"Kk", "chat"))
+        self.assertIn(b"Lobby (0 people)", shown)
+        self.assertNotIn(b"Den", shown)
+        self.assertNotIn(b"new room", shown)
+        self.assertIn(b"set to Teen", b"".join(self.send(ann, b"Kk", "parental controls")))
+        self.assertEqual(self.send(ann, chat.NOW)[-1], b"CA\1Ann\0")
+        self.assertEqual(self.rooms.list(), [("Lobby", 1), ("Den", 1)])
+        self.send(ann, chat.ENTER, "slingo2")
+        self.assertEqual(self.rooms.places[ann][0].name, "Slingo 2")
+        self.assertIn(b"turned off", b"".join(self.invite(ann, "Bob Bee", "x")))
+        self.assertIn(b"Nobody was invited", b"".join(self.invite(bob, "Ann", "x")))
+
     def test_choosing_a_person(self):
         ann, bob = self.join("Ann", "Lobby"), self.join("Bob Bee", "Lobby")
         self.join("Cat", "Den")

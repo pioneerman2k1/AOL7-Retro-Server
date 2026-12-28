@@ -13,7 +13,9 @@ import windows
 FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
 MAX_LABEL = 10  # longer keywords get no button of their own accord
-UNLISTED = ("parentalcontrolskids",)  # shown in place of another page
+UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen")  # shown in place of another page
+ALIASES = {"lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldice": "dice"}  # other keywords for pages
+ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now"}  # buttons can lead to these, which are not pages
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
 FORMS = {
@@ -45,7 +47,7 @@ def listing() -> str:
 def chosen(text: str) -> list:
     """The pages and web sites named in a {buttons: ...} line."""
     found = re.search(r"\{buttons:([^}]*)\}", text)
-    return [k for k in map(sites.key, found[1].split(",")) if k in keywords() or k in sites.directory.load().sites][:MAX_BUTTONS] if found else []
+    return [k for k in map(sites.key, found[1].split(",")) if k in keywords() or k in ELSEWHERE or k in sites.directory.load().sites][:MAX_BUTTONS] if found else []
 
 
 def title_of(key: str) -> str:
@@ -58,6 +60,8 @@ def targets() -> list:
 
 
 def label(key: str) -> str:
+    if key in ELSEWHERE:
+        return ELSEWHERE[key]
     if key not in keywords():
         return sites.directory.load().sites[key].title
     return key.capitalize() if len(key) <= MAX_LABEL else title_of(key)

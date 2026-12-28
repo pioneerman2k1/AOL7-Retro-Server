@@ -1,0 +1,11 @@
+Dice
+Type this in a chat room to roll dice. Everyone in the room sees the result.
+
+  //roll
+  Two dice with 6 sides.
+
+  //roll-dice3-sides20
+  Three dice with 20 sides. Use any numbers, up to 15 dice and 999 sides.
+
+The server rolls, so nobody can cheat.
+{buttons: chat, slingo, help}

@@ -138,6 +138,13 @@ class Hub:
             temporary.write_text(text, encoding="utf-8")
             os.replace(temporary, path)
 
+    def keeps(self, name: str) -> bool:
+        return any(self.folder and (self.folder / f"{key(name)}.{kind}").exists() for kind in ("json", "profile"))
+
+    def forget(self, name: str):
+        for kind in ("json", "profile"):
+            (self.folder / f"{key(name)}.{kind}").unlink(missing_ok=True)
+
     def save(self, name: str):
         if not self.folder:
             return
@@ -197,6 +204,8 @@ class Session:
         with self.hub.lock:
             self.started = True
             old = self.hub.sessions.get(key(self.name))
+            if self.hub.folder and not old:
+                self.hub.lists.pop(key(self.name), None)  # read it again: accounts.py may have erased it
             self.hub.sessions[key(self.name)] = self
             if old:  # signed on again elsewhere
                 old.leave()

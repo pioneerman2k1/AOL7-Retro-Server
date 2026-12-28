@@ -2,8 +2,9 @@
 
     python accounts.py add NAME        create an account (asks for a password)
     python accounts.py password NAME   change a password
-    python accounts.py remove NAME
+    python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile and favorites
     python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms, no mail from the internet
+    python accounts.py limit NAME teen  only chat rooms of the server, such as the Lobby, not those of members
     python accounts.py limit NAME none  remove the limit
     python accounts.py list
 
@@ -25,6 +26,7 @@ from pathlib import Path
 FILE = Path(__file__).with_name("accounts.json")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9 ]{2,15}")
 RESERVED = {"newuser", "guest", "existingmember", "aol"}  # names AOL itself sends, and the one that signs return receipts
+LIMITS = ("kids", "teen")
 MIN_PASSWORD, MAX_PASSWORD = 6, 16  # the password box in AOL holds 16
 MAX_FAILURES, WINDOW = 10, 15 * 60  # per screen name; WINDOW in seconds
 
@@ -70,13 +72,14 @@ class Accounts:
         data[key(name)] = {**data.get(key(name), {}), "name": shown, "salt": salt.hex(), "hash": _hash(password, salt)}
         self._save(data)
 
-    def limit(self, name: str, kids: bool):
+    def limit(self, name: str, limit: str):
+        """``limit`` is one of LIMITS, or "" for none."""
         data = self.load()
         if key(name) not in data:
             raise ValueError(f"there is no account named {name}")
         data[key(name)].pop("limit", None)
-        if kids:
-            data[key(name)]["limit"] = "kids"
+        if limit:
+            data[key(name)]["limit"] = limit
         self._save(data)
 
     def remove(self, name: str):
@@ -109,27 +112,51 @@ class Accounts:
         return account["name"]
 
 
+def stores(args) -> list:
+    """What else is kept under a screen name. Each has ``keeps(name)`` and ``forget(name)``."""
+    import mail  # these import this file
+    import myaol
+    import oscar
+    return [oscar.Hub(args.buddies), myaol.Favorites(args.favorites), *([mail.Mail(args.mail)] if args.mail.exists() else [])]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Manage screen names.")
     parser.add_argument("action", choices=["add", "password", "remove", "limit", "list"])
     parser.add_argument("name", nargs="?")
-    parser.add_argument("limit", nargs="?", choices=["kids", "none"])
+    parser.add_argument("limit", nargs="?", choices=[*LIMITS, "none"])
     parser.add_argument("--file", type=Path, default=FILE)
+    for name, default in (("buddies", "buddies"), ("mail", "mail.db"), ("favorites", "favorites.json")):
+        parser.add_argument("--" + name, type=Path, default=FILE.with_name(default), help="needed if the server uses another place")
+    parser.add_argument("--yes", action="store_true", help="remove without asking")
     args = parser.parse_args()
     accounts = Accounts(args.file)
     if args.action == "list":
-        print("\n".join(a["name"] + (" (kids)" if a.get("limit") else "") for a in accounts.load().values()) or "no accounts yet")
+        print("\n".join(a["name"] + (f" ({a['limit']})" if a.get("limit") else "") for a in accounts.load().values()) or "no accounts yet")
         return
     if not args.name:
         parser.error("give a screen name")
     try:
         if args.action == "remove":
-            accounts.remove(args.name)
+            kept, known = [s for s in stores(args) if s.keeps(args.name)], key(args.name) in accounts.load()
+            if not kept and not known:
+                raise ValueError(f"there is no account named {args.name}")
+            if not args.yes:
+                print(f"This erases {args.name} with mailbox, buddy list, profile and favorites. It cannot be undone.\n"
+                      "Mail in other people's mailboxes stays. The member should not be signed on now.")
+                if key(input("Type the screen name again to go on: ")) != key(args.name):
+                    raise ValueError("nothing was removed")
+            if known:
+                accounts.remove(args.name)
+            for store in kept:
+                store.forget(args.name)
         elif args.action == "limit":
             if not args.limit:
-                raise ValueError("say kids or none")
-            accounts.limit(args.name, args.limit == "kids")
+                raise ValueError("say kids, teen or none")
+            accounts.limit(args.name, args.limit if args.limit in LIMITS else "")
         else:
+            if args.action == "add" and key(args.name) not in accounts.load() and any(s.keeps(args.name) for s in stores(args)):
+                raise ValueError(f"mail or lists of an earlier {args.name} are still here. To erase them: python accounts.py remove \"{args.name}\"")
             password = getpass.getpass("Password: ")
             if password != getpass.getpass("Again: "):
                 raise ValueError("the passwords do not match")

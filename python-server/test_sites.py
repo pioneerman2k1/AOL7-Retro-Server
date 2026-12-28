@@ -145,6 +145,9 @@ class OpenTests(unittest.TestCase):
         self.assertIn(web.open_browser(web.START + "profile"), self.open("profile", web.OFF))
         self.assertIn(b"signed on as Tester", self.open("screen names"))
         self.assertIn(web.open_browser("http://www.dictionary.com"), self.open("dictionaries"))
+        for word in ("LOL", "lol online"):
+            self.assertIn(b"away from the keyboard", self.open(word))
+        self.assertIn(b"//roll-dice3-sides20", self.open("dice"))
         slingo = self.open("slingo")
         self.assertIn(fdo.atom(chat.USE_WINDOW), slingo)
         self.assertIn(b"slot machine", slingo)
@@ -170,7 +173,7 @@ class ContentTests(unittest.TestCase):
             self.assertTrue(title and text, name)
             for button in pages.re.findall(r"\{buttons:([^}]*)\}", text):
                 for k in map(sites.key, button.split(",")):
-                    self.assertIn(k, [*pages.keywords(), *sites.directory.load().sites], name)
+                    self.assertIn(k, [*pages.keywords(), *pages.ELSEWHERE, *sites.directory.load().sites], name)
 
     def test_news_has_buttons_with_titles_and_headlines_are_shown(self):
         page = b"".join(pages.open_page("news", "Test User"))
@@ -183,12 +186,12 @@ class ContentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             members = accounts.Accounts(Path(folder, "a.json"))
             members.set("Small One", "secret1", new=True)
-            members.limit("smallone", True)
+            members.limit("smallone", "kids")
             members.set("Small One", "secret2", new=False)  # a new password keeps it
             self.assertEqual(members.load()["smallone"]["limit"], "kids")
-            members.limit("Small One", False)
+            members.limit("Small One", "")
             self.assertNotIn("limit", members.load()["smallone"])
-            self.assertRaises(ValueError, members.limit, "Nobody", True)
+            self.assertRaises(ValueError, members.limit, "Nobody", "kids")
 
 
 if __name__ == "__main__":

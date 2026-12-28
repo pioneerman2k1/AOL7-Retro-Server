@@ -85,6 +85,7 @@ class Link:
         self.upload = self.download = None
         self.known = set()       # locked messages the relay can already open
         self.visits = 0          # rooms entered so far
+        self.limit = ""          # the limit of this account, see accounts.py
         self.ignored = set()     # keys of the people whose lines this member does not want to see in chat rooms
         self.picked = ""         # the person last chosen in the list of a chat room
         self.inviting = b""      # the first pieces of an invitation to Buddy Chat
@@ -328,6 +329,8 @@ class Link:
             return self._chat_now()
         if token == chat.IGNORE:
             return self._ignore((self._fields(body)["text"] or [""])[0])
+        if token == chat.EJECT:
+            return self._eject((self._fields(body)["text"] or [""])[0])
         if token == chat.LEAVE:
             if int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big") == self.visits:
                 self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
@@ -432,8 +435,8 @@ class Link:
                 out += self._stream(fdo.stream(fdo.atom(fdo.SCREEN_NAME, self.name.encode("latin-1", "replace")),
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
                 self.saved = []
-                kids = self.members.load().get(accounts.key(self.name), {}).get("limit") == "kids"
-                self.me = myaol.Me(self.name, kids, self.post, self.hub, self.favorites)
+                self.limit = self.members.load().get(accounts.key(self.name), {}).get("limit") or ""
+                self.me = myaol.Me(self.name, self.limit == "kids", self.post, self.hub, self.favorites)
                 self.post.join(self.name, self.tell)
                 if self.relay:
                     self.known.clear()
@@ -488,12 +491,14 @@ class Link:
 
     def _room_list(self, response_id: bytes = b"", message: str = "") -> bytes:
         return (self._stream(windows.close("chatlist"))
-                + self._stream(chat.list_window(self.rooms.list(), message, response_id)))
+                + self._stream(chat.list_window(self.rooms.list(self.limit == "teen"), message, response_id, self.limit == "teen")))
 
     def _enter(self, name: str) -> bytes:
         if self.me.kids:
             return self._open("chat")
         name = self.rooms.find(chat.clean(name, chat.MAX_NAME) or chat.LOBBY)
+        if self.limit == "teen" and not chat.public(name):
+            return self._room_list(message="This screen name can only enter the rooms of the server, such as the Lobby.")
         self.rooms.leave(self)
         out = self._chat() + self._stream(windows.close("chatroom"))  # what was said there belongs to the old window
         entered = self.rooms.enter(self, name)
@@ -502,20 +507,38 @@ class Link:
         name = entered
         self.visits = (self.visits + 1) & 0xFFFF
         self.record({"dir": "note", "type": "chat room", "payload": name})
-        return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits))
+        return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits, self.rooms.owns(self)))
 
     def _chat_now(self) -> bytes:
-        name, now = self.rooms.somewhere(self), self.rooms.places.get(self)
+        name, now = self.rooms.somewhere(self, self.limit == "teen"), self.rooms.places.get(self)
         if now and now[0].name == name:
             return self._stream(windows.page("chatnow", "Chat Now", "Nobody is in another room right now."))
         return self._enter(name)
 
-    def _ignore(self, name: str) -> bytes:
-        """The button under the list sends the name chosen there. The one in a person's window does not know it."""
+    def _chosen(self, name: str) -> tuple:
+        """(member of this room or None, what to send first) for a button. The one under the list sends the
+        name chosen there; the one in a person's window does not know it."""
         out = b""
         if name == chat.PICKED_ONE.decode():
             name, out = self.picked, self._stream(windows.close("person"))
-        other = self.rooms.neighbor(self, name)
+        return self.rooms.neighbor(self, name), out
+
+    def _eject(self, name: str) -> bytes:
+        other, out = self._chosen(name)
+        if not self.rooms.owns(self):
+            text = "Only the person who opened a private room can eject people from it."
+        elif not other or other is self:
+            text = "You cannot eject yourself." if other else "Click a name in the list first, then Eject."
+        else:
+            room = self.rooms.places[self][0].name
+            self.rooms.eject(self, other)
+            other.tell(b"aT" + windows.close("chatroom"))
+            other.tell(b"aT" + windows.page("buddychat", "Buddy Chat", f"{self.name} has removed you from the room {room}."))
+            text = f"{other.name} was removed. Only you can invite them again."
+        return out + self._chat() + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+
+    def _ignore(self, name: str) -> bytes:
+        other, out = self._chosen(name)
         if not other or other is self:
             text = "You cannot ignore yourself." if other else "Click a name in the list first, then Ignore."
         else:
@@ -532,7 +555,7 @@ class Link:
         self.picked = other.name
         return self._stream(windows.close("person")) + self._stream(
             chat.person_window(other.name, self.hub.profile(other.name, self.name), other is self,
-                               chat.key(other.name) in self.ignored), secret=True)
+                               chat.key(other.name) in self.ignored, self.rooms.owns(self)), secret=True)
 
     def _invite(self, body: bytes) -> bytes:
         """Buddy Chat: a private room for this member and the people named."""
@@ -547,17 +570,17 @@ class Link:
             people, message, room, window = chat.read_invitation(body)
         except ValueError:
             return say("This invitation could not be read.")
-        if self.me.kids:
-            return say("Chat rooms are turned off for this screen name.")
+        if self.limit or self.me.kids:
+            return say("Private chat rooms are turned off for this screen name.")
         if not people or not room or len(people) > chat.MAX_INVITED:
             return say(f"Enter 1 to {chat.MAX_INVITED} screen names and a name for the room.")
         members, me = self.members.load(), accounts.key(self.name)
-        guests, away = [], []
+        guests, away, barred = [], [], self.rooms.barred(self, room)
         for name in people:
             k = accounts.key(name)
             with self.hub.lock:
                 blocked = self.hub.blocks(k, me) or self.hub.blocks(me, k)
-            if k in members and k in self.post.online and not blocked and members[k].get("limit") != "kids" and k != me:
+            if k in members and k in self.post.online and k not in barred and not blocked and not members[k].get("limit") and k != me:
                 guests.append(k)
             else:
                 away.append(name)
@@ -573,7 +596,7 @@ class Link:
         out += self._stream(fdo.stream(fdo.atom(windows.CONTEXT_RESPONSE, window), fdo.atom(windows.CLOSE), fdo.atom(windows.UPDATE), fdo.atom(fdo.WAIT_OFF)))
         if self.rooms.places.get(self) != before:
             self.visits = (self.visits + 1) & 0xFFFF
-            out += self._stream(windows.close("chatroom")) + self._stream(chat.room_window(room, self.visits))
+            out += self._stream(windows.close("chatroom")) + self._stream(chat.room_window(room, self.visits, self.rooms.owns(self)))
         return out + (say("Not signed on, or cannot be invited: " + ", ".join(away)) if away else b"")
 
     def _join(self, number: int) -> bytes:
@@ -702,8 +725,11 @@ class Link:
     def _open(self, keyword: str, response_id: bytes = b"") -> bytes:
         self.record({"dir": "note", "type": "keyword", "payload": keyword})
         key, found = sites.key(keyword), sites.directory.load()
-        if key == "parentalcontrols" and self.me.kids and "parentalcontrolskids" in pages.keywords():
-            key = keyword = "parentalcontrolskids"
+        if key in pages.ALIASES and key not in pages.keywords():
+            key = keyword = pages.ALIASES[key]
+        limited = f"parentalcontrols{'kids' if self.me.kids else self.limit}"
+        if key == "parentalcontrols" and limited in pages.keywords():
+            key = keyword = limited
         if key not in pages.keywords():
             if key in CHAT_LIST:
                 if self.me.kids:
@@ -727,7 +753,7 @@ class Link:
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in (*CHAT_LIST, "chatnow", *OWN_WINDOWS, *OWN_PAGES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "chatnow", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.

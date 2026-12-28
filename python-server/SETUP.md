@@ -26,7 +26,9 @@ Download this repository and open a terminal in its `python-server` folder.
 
 It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. People cannot
 sign up by themselves. `python accounts.py list` shows the names; `password` and
-`remove` change or delete one.
+`remove` change or delete one. `remove` also erases the mailbox, buddy list, profile and favorites, after asking you to
+type the name again, so the next person with that name starts fresh. Do it while the member is signed off.
+If you start the server with other places for these files, give `accounts.py` the same `--mail` and `--buddies`.
 
 ## 3. Start the server
 
@@ -102,7 +104,8 @@ several hundred more. Sites need the web turned on (below). They are in `keyword
 Not every address in it was checked against saved pages, so a few may lead nowhere.
 
 **Parental controls.** `python accounts.py limit NAME kids` limits a child's account to the sites under Kids and
-Learning, without chat rooms or mail from the internet. `limit NAME none` removes it.
+Learning, without chat rooms or mail from the internet. `limit NAME teen` only keeps a member out of rooms that other members open,
+private ones included; the Lobby and Slingo stay open. `limit NAME none` removes a limit. Changes count from the next sign-on.
 
 **Messages and buddies.** The Buddy List opens a few seconds after sign-on. Click
 **Setup** there to add people, or press Ctrl+I to write an instant message. Both people
@@ -111,7 +114,8 @@ folder; the text of instant messages is never saved. **Setup**, then **Preferenc
 (**Settings** in the UK build), then **Instant Messages** has icons that others see when you write to them.
 
 **Buddy Chat** in the Buddy List invites people to a private room, which only they can enter and
-which is not in the list of rooms.
+which is not in the list of rooms. Whoever opened it has an **Eject** button there; the person removed can only come back
+if the owner invites them again.
 
 **Notify AOL** in an instant message window (US build) reports the writer to you, in `buddies/reports.txt`. The message
 itself is not in it. `accounts.py` can remove an account.
@@ -121,7 +125,7 @@ itself is not in it. `accounts.py` can remove an account.
 **Chat rooms.** Click **Chat**, or use keyword `chat`. Type the name of a room: Lobby is always
 there, and a new name opens a new room that anyone on the server can see and enter. A room
 ends when the last person leaves. What is said is not saved. `//roll` rolls two dice for all to see;
-`//roll-dice3-sides20` rolls three with 20 sides (up to 15 dice and 999 sides). `{S welcome` plays that sound
+`//roll-dice3-sides20` rolls three with 20 sides (up to 15 dice and 999 sides); keyword `dice` explains it, and `lol online` lists chat shorthand. `{S welcome` plays that sound
 for everyone in the room who has `welcome.wav` in their AOL folder. When the Lobby has 23 people, the next
 one lands in "Lobby 2"; a member's own room just says it is full. **Chat Now**, a button and a keyword, goes to
 a random room where people are.

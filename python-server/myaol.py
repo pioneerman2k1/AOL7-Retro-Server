@@ -17,10 +17,31 @@ MOST = 30
 class Favorites:
     def __init__(self, path: Path = None):
         self.path, self.lock = path, threading.Lock()  # without a path they are kept in memory only
-        self.all = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+        self.kept = {}
+
+    def _load(self) -> dict:
+        """From the file every time, because accounts.py changes it too."""
+        if self.path:
+            self.kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        return self.kept
+
+    def _save(self):
+        if self.path:
+            temporary = self.path.with_name(self.path.name + ".new")
+            temporary.touch(mode=0o600)
+            temporary.write_text(json.dumps(self.kept), encoding="utf-8")
+            os.replace(temporary, self.path)
 
     def get(self, name: str) -> list:
-        return self.all.get(key(name), [])
+        return self._load().get(key(name), [])
+
+    def keeps(self, name: str) -> bool:
+        return key(name) in self._load()
+
+    def forget(self, name: str):
+        with self.lock:
+            self._load().pop(key(name), None)
+            self._save()
 
     def change(self, name: str, keyword: str, add: bool):
         keyword = sites.key(keyword)
@@ -28,12 +49,8 @@ class Favorites:
             now = [k for k in self.get(name) if k != keyword]
             if add and keyword in sites.directory.load().sites and len(now) < MOST:
                 now.append(keyword)
-            self.all[key(name)] = now
-            if self.path:
-                temporary = self.path.with_name(self.path.name + ".new")
-                temporary.touch(mode=0o600)
-                temporary.write_text(json.dumps(self.all), encoding="utf-8")
-                os.replace(temporary, self.path)
+            self.kept[key(name)] = now
+            self._save()
 
 
 class Me:

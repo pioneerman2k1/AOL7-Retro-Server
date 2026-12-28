@@ -1,0 +1,27 @@
+LOL Online
+Shorthand you may see in chat rooms and instant messages:
+
+  afk - away from the keyboard
+  bak - back at the keyboard
+  brb - be right back
+  btw - by the way
+  g2g - got to go
+  gmta - great minds think alike
+  imho - in my humble opinion
+  irl - in real life
+  jk - just kidding
+  lol - laughing out loud
+  np - no problem
+  rofl - rolling on the floor laughing
+  ttyl - talk to you later
+  wb - welcome back
+
+Smileys, read sideways:
+
+  :)   happy
+  :(   sad
+  ;)   a wink
+  :D   a big grin
+  :P   sticking out the tongue
+  :*   a kiss
+{buttons: chat, dice, help}
