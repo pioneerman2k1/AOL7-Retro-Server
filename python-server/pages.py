@@ -16,12 +16,13 @@ MAX_LABEL = 10  # longer keywords get no button of their own accord
 UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen")  # shown in place of another page
 ALIASES = {"lol": "lolonline", "shorthand": "lolonline", "roll": "dice", "rolldice": "dice",
            "members": "memberdirectory", "peopledirectory": "memberdirectory", "membersearch": "memberdirectory", "findachat": "chat", "chatsearch": "chat",
+           "board": "boards", "messageboard": "boards", "messageboards": "boards", "bulletinboard": "boards", "bulletinboards": "boards",
            # what AOL's own hot keys and favorite places ask for
            "new": "news", "whatsnew": "news", "giftshop": "shopping", "peoplefinder": "whitepages", "scoreboard": "sports", "traveldeals": "travel",
             "aolshop": "shopping", "aolsearch": "search", "researchandlearn": "research", "yell": "yellowpages",
            "classifieds": "craigslist", "currencyconverter": "quotes", "shares": "quotes", "mortgage": "money", "savings": "money", "russell": "horoscopes",
            "cinema": "moviefone", "buildawebpage": "hometown", "computingtips": "computers", "recipies": "recipes", "holidaybargains": "lastminute", "flights": "expedia"}  # other keywords for the same thing
-ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now"}  # buttons can lead to these, which are not pages
+ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards"}  # buttons can lead to these, which are not pages
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
 FORMS = {
@@ -102,7 +103,7 @@ def keywords() -> list:
 
 def listing() -> str:
     """The keywords that are not web sites, one per line. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "chat", "chat now", "member directory", "mail", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "chat", "chat now", "member directory", "mail", "buddy list", "im", "keywords", "myaol", "profile", "web"}))
 
 
 def chosen(text: str) -> list:

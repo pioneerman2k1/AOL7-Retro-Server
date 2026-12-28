@@ -87,6 +87,13 @@ def link(address: str, text: str) -> str:
     return f'<a href="{html.escape(address)}">{html.escape(text)}</a>'
 
 
+def board_link(channel: Channel, boards: list) -> str:
+    """A link to the message board about the same thing as a channel. ``boards`` have a key and a title."""
+    found = directory.load().names
+    return "".join(f'<p><b>{link(f"aol://1722:{board.key}board", f"Talk about it on the {board.title} board")}</b></p>'
+                   for board in boards if found.get(board.key) is channel)
+
+
 def channel_page(channel: Channel, start: str, note: str, extra: str = "") -> bytes:
     cells = [f'<td width="33%" valign="top"><font face="Arial" size="2"><b>{link(s.address, s.title)}</b><br>'
              f'<font size="1" color="#666666">Keyword: {html.escape(s.keywords[0])}</font></font></td>' for s in channel.sites]

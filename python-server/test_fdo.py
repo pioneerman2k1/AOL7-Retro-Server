@@ -17,6 +17,12 @@ class Protocols(unittest.TestCase):
         with self.assertRaises(ValueError):
             fdo.decode(b"\xf0")
 
+    def test_long_fields_in_pieces(self):
+        a = fdo.atom
+        atoms = [(fdo.START, b""), ((1, 10), b"\1"), (fdo.LARGE, b"\3\1"), (fdo.LARGE_PART, b"ab"), (fdo.LARGE_PART, b"cd"), (fdo.LARGE_END, b"e"), (fdo.END, b"")]
+        self.assertEqual(fdo.whole(fdo.decode(b"".join(a(*x) for x in atoms))), [atoms[0], atoms[1], (fdo.DE_DATA, b"abcde"), atoms[-1]])
+        self.assertEqual(fdo.whole([(fdo.LARGE, b""), (fdo.LARGE_END, b"x"), (fdo.LARGE, b"\3\1")]), [(fdo.LARGE, b""), (fdo.LARGE_END, b"x")])
+
 
 if __name__ == "__main__":
     unittest.main()

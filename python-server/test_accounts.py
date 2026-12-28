@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import accounts
+import boards
 import mail
 import myaol
 import oscar
@@ -34,7 +35,7 @@ class AccountTests(unittest.TestCase):
     def run_tool(self, *words, typed=()):
         """Run accounts.py with everything in the test's folder. Returns the error, if any."""
         folder, answers = self.members.path.parent, iter(typed)
-        places = [f"--{k}={folder / n}" for k, n in (("file", "accounts.json"), ("buddies", "b"), ("mail", "mail.db"), ("favorites", "f.json"))]
+        places = [f"--{k}={folder / n}" for k, n in (("file", "accounts.json"), ("buddies", "b"), ("mail", "mail.db"), ("favorites", "f.json"), ("boards", "boards.db"))]
         with mock.patch("sys.argv", ["accounts.py", *words, *places]), mock.patch("builtins.input", lambda _: next(answers)), \
                 mock.patch("accounts.getpass.getpass", lambda _: "correct horse"), mock.patch("builtins.print"):
             try:
@@ -47,12 +48,14 @@ class AccountTests(unittest.TestCase):
         folder = self.members.path.parent
         self.members.set("Ann", "correct horse", new=True)
         hub, post, liked = oscar.Hub(folder / "b"), mail.Mail(folder / "mail.db"), myaol.Favorites(folder / "f.json")
+        forum = boards.Boards(folder / "boards.db")
         for name in ("Retro Fan", "Ann"):
             hub.items(name)[(0, 1)] = ["Bob", oscar.DENY, b""]
             hub.save(name)
             hub.write(name, "hi")
             liked.change(name, "nick", True)
             post.set_key(name, b"k")
+            forum.post(name, "games", 0, name, "hi")
         post.deliver("Retro Fan", "Ann", "one", b"x", mail.File(b"a.txt", b"data"))
         post.deliver("Ann", "Retro Fan", "two", b"x")
         self.assertIn("nothing was removed", self.run_tool("remove", "Retro Fan", typed=["ann"]))
@@ -60,7 +63,7 @@ class AccountTests(unittest.TestCase):
         self.members.remove("Retro Fan")  # as earlier versions did
         self.assertIn("still here", self.run_tool("add", "RetroFan"))
         self.assertEqual(self.run_tool("remove", "retrofan", typed=["Retro Fan"]), "")
-        for store in (hub, post, liked):
+        for store in (hub, post, liked, forum):
             self.assertEqual((store.keeps("Retro Fan"), store.keeps("Ann")), (False, True))
         self.assertEqual([row[3] for row in post.rows("Ann", "new")], ["two"])
         self.assertEqual(post.db.execute("select count(*) from file").fetchone(), (0,))
@@ -72,6 +75,7 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.run_tool("limit", "Ann", "teen"), "")
         self.assertEqual(self.members.load()["ann"]["limit"], "teen")
         post.db.close()
+        forum.db.close()
 
     def test_bad_names_and_passwords_are_refused(self):
         for name in ("ab", "1abc", "New User", "guest", "a" * 17, "a/b/c", "RetroFan"):

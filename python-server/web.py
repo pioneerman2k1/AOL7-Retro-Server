@@ -243,7 +243,8 @@ class Web:
         elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
             return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
         elif name in found.names:
-            page = sites.channel_page(found.names[name], START, note, QUOTE_FORM if name == "money" and self.mode != OFF else "")
+            channel, talk = found.names[name], member.boards.all() if member and member.boards and not member.kids else []
+            page = sites.channel_page(channel, START, note, sites.board_link(channel, talk) + (QUOTE_FORM if name == "money" and self.mode != OFF else ""))
         elif name == "keywords":
             page = sites.keywords_page(START, note)
         else:

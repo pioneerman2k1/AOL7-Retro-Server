@@ -13,6 +13,7 @@ WAIT_OFF = (0, 16)           # uni_wait_off: stop showing the hourglass
 INVOKE_LOCAL = (0, 20)       # uni_invoke_local: open a form stored in the client
 DE_DATA = (3, 1)             # de_data: contents of a form field
 ASYNC_ONLINE = (13, 4)       # async_online: the client is now signed on
+LARGE, LARGE_PART, LARGE_END = (0, 4), (0, 5), (0, 6)  # one long atom in pieces: which it is, then its data
 PREFIX = 0b11100000
 SCREEN_NAME = (13, 37)       # async_set_screen_name: the name the client shows as its own
 BUDDY_ACTION = (73, 0)       # what the Buddy List's own buttons run
@@ -31,6 +32,22 @@ def atom(kind: tuple, data: bytes = b"") -> bytes:
 
 def stream(*atoms: bytes) -> bytes:
     return atom(START) + b"".join(atoms) + atom(END)
+
+
+def whole(atoms: list) -> list:
+    """Put the long atoms of decode() together. AOL cuts a field of more than about 90 characters."""
+    found, kind, data = [], None, b""
+    for this, body in atoms:
+        if this == LARGE and len(body) >= 2:
+            kind, data = tuple(body[:2]), b""
+        elif this in (LARGE_PART, LARGE_END) and kind:
+            data += body
+            if this == LARGE_END:
+                found.append((kind, data))
+                kind = None
+        else:
+            found.append((this, body))
+    return found
 
 
 def split(data: bytes, limit: int) -> list:

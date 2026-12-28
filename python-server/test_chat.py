@@ -73,6 +73,15 @@ class ChatTests(unittest.TestCase):
         for said in ("//rolls", "//roll 3", "//roll-dice0", "//roll-dice16", "//roll-sides0", "//roll-dice9999", "I //roll", "/roll"):
             self.assertEqual(self.send(bob, chat.SAY, said), [b"AA\2" + said.encode() + b"\0"])
 
+    def test_long_line_in_pieces(self):
+        ann, bob = self.join("Ann", "Den"), self.join("Bob", "Den")
+        self.heard(ann)
+        a, text = fdo.atom, "0123456789" * 15
+        body = fdo.stream(a(fdo.LARGE, b"\3\1"), a(fdo.LARGE_PART, text[:90].encode()), a(fdo.LARGE_END, text[90:].encode()))
+        for piece in (body[:101], body[101:]):  # as AOL sends it
+            bob._token(chat.SAY, piece, b"\0\0" + piece)
+        self.assertEqual(self.heard(ann), [b"AA\2" + text.encode() + b"\0"])
+
     def test_the_window_comes_before_the_people(self):
         out = self.send(self.join("Ann"), chat.ENTER, "Den")
         window = next(i for i, sent in enumerate(out) if fdo.atom(chat.USE_WINDOW) in sent)

@@ -2,8 +2,8 @@
 
     python accounts.py add NAME        create an account (asks for a password)
     python accounts.py password NAME   change a password
-    python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile and favorites
-    python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms, no mail from the internet
+    python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile, favorites and messages on the boards
+    python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms or message boards, no mail from the internet
     python accounts.py limit NAME teen  only chat rooms of the server, such as the Lobby, not those of members
     python accounts.py limit NAME none  remove the limit
     python accounts.py list
@@ -114,10 +114,12 @@ class Accounts:
 
 def stores(args) -> list:
     """What else is kept under a screen name. Each has ``keeps(name)`` and ``forget(name)``."""
-    import mail  # these import this file
+    import boards  # these import this file
+    import mail
     import myaol
     import oscar
-    return [oscar.Hub(args.buddies), myaol.Favorites(args.favorites), *([mail.Mail(args.mail)] if args.mail.exists() else [])]
+    return [oscar.Hub(args.buddies), myaol.Favorites(args.favorites), *([mail.Mail(args.mail)] if args.mail.exists() else []),
+            *([boards.Boards(args.boards)] if args.boards.exists() else [])]
 
 
 def main():
@@ -126,7 +128,7 @@ def main():
     parser.add_argument("name", nargs="?")
     parser.add_argument("limit", nargs="?", choices=[*LIMITS, "none"])
     parser.add_argument("--file", type=Path, default=FILE)
-    for name, default in (("buddies", "buddies"), ("mail", "mail.db"), ("favorites", "favorites.json")):
+    for name, default in (("buddies", "buddies"), ("mail", "mail.db"), ("favorites", "favorites.json"), ("boards", "boards.db")):
         parser.add_argument("--" + name, type=Path, default=FILE.with_name(default), help="needed if the server uses another place")
     parser.add_argument("--yes", action="store_true", help="remove without asking")
     args = parser.parse_args()
@@ -142,7 +144,7 @@ def main():
             if not kept and not known:
                 raise ValueError(f"there is no account named {args.name}")
             if not args.yes:
-                print(f"This erases {args.name} with mailbox, buddy list, profile and favorites. It cannot be undone.\n"
+                print(f"This erases {args.name} with mailbox, buddy list, profile, favorites and messages on the boards. It cannot be undone.\n"
                       "Mail in other people's mailboxes stays. The member should not be signed on now.")
                 if key(input("Type the screen name again to go on: ")) != key(args.name):
                     raise ValueError("nothing was removed")
@@ -156,7 +158,7 @@ def main():
             accounts.limit(args.name, args.limit if args.limit in LIMITS else "")
         else:
             if args.action == "add" and key(args.name) not in accounts.load() and any(s.keeps(args.name) for s in stores(args)):
-                raise ValueError(f"mail or lists of an earlier {args.name} are still here. To erase them: python accounts.py remove \"{args.name}\"")
+                raise ValueError(f"mail, lists or messages of an earlier {args.name} are still here. To erase them: python accounts.py remove \"{args.name}\"")
             password = getpass.getpass("Password: ")
             if password != getpass.getpass("Again: "):
                 raise ValueError("the passwords do not match")

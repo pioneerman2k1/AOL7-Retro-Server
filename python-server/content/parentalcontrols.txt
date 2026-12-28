@@ -3,7 +3,7 @@ This screen name has no limits.
 
 The person who runs this server can set a screen name to Kids. It then has:
 - only the web sites under keyword: kids and keyword: learning
-- no chat rooms
+- no chat rooms or message boards
 - no mail from the internet
 
 Or to Teen. It can then enter only the chat rooms of the server, such as the Lobby, not those that members open.

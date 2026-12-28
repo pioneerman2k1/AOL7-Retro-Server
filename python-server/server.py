@@ -25,6 +25,7 @@ from collections import deque
 from pathlib import Path
 
 import accounts
+import boards
 import bot
 import chat
 import fdo
@@ -50,6 +51,8 @@ MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
 PACKET = b"yc"  # token around the packets of tunnel.py
 WHOLE_PACKET, GIVEN_ADDRESS, PROBLEM = 0, 3, 8  # fields of the y requests
+IN_PIECES = (boards.POST, chat.INVITE, chat.SAY)  # requests with fields so long that AOL sends them in several
+MAX_REQUEST = 8000  # bytes of one of those
 SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 
@@ -69,13 +72,15 @@ class Link:
 
     def __init__(self, record=lambda entry: None, members: accounts.Accounts = None, hub: oscar.Hub = None,
                  wake=lambda: None, rooms: chat.Rooms = None, post: mail.Mail = None, pages_from: web.Web = None,
-                 favorites: myaol.Favorites = None):
+                 favorites: myaol.Favorites = None, forum: boards.Boards = None):
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
         self.rooms = rooms or chat.Rooms()
         self.post = post or mail.Mail()
         self.web = pages_from or web.Web()
         self.favorites = favorites or myaol.Favorites()
+        self.forum = forum or boards.Boards()
+        self.writing = None      # (board, topic or 0) of the message being written for the boards
         self.me = None           # what web pages know about this member
         self.draft = None        # the message being sent
         self.relay = False       # True if a relay on the member's PC locks and opens messages: sealed.py
@@ -93,7 +98,7 @@ class Link:
         self.listed = []         # the rooms in the list of rooms, as this member sees it
         self.found = []          # the members found in the Member Directory
         self.picked = ""         # the person last chosen in the list of a chat room
-        self.inviting = b""      # the first pieces of an invitation to Buddy Chat
+        self.pieces = {}         # token -> what came so far of a request in several pieces
         self.heard = deque()     # requests from the chat room and mailbox, from any thread
         self.wake = wake  # called from any thread when flush() has something to send
         self.tunnel = tunnel.Network(self._messaging, self._browser)
@@ -264,7 +269,7 @@ class Link:
             return payload[:2].decode() + " (not saved)"
         if payload[:2] == PACKET:  # these hold messages
             return f"yc ({len(payload)} bytes, not saved)"
-        if payload[:2] in (chat.INVITE, chat.SAY, chat.LINE, chat.ANNOUNCED, mail.SEND, files.BLOCKS, files.INFO, files.START, files.BLOCK, files.GROUP_END, files.LAST):
+        if payload[:2] in (boards.POST, chat.INVITE, chat.SAY, chat.LINE, chat.ANNOUNCED, mail.SEND, files.BLOCKS, files.INFO, files.START, files.BLOCK, files.GROUP_END, files.LAST):
             return f"{payload[:2].decode()} ({len(payload)} bytes, not saved)"
         return payload.hex()
 
@@ -310,6 +315,11 @@ class Link:
             if not self.online or token == b"Tr":
                 return b""
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))  # nothing works before sign-on
+        if token in IN_PIECES:
+            body = self.pieces.pop(token, b"") + body
+            if not body.endswith(fdo.atom(fdo.END)) and len(body) <= MAX_REQUEST:
+                self.pieces[token] = body
+                return b""  # more will come
         if token == b"Kk":
             return self._keyword(body)
         if token == windows.OPEN_PAGE:
@@ -324,6 +334,10 @@ class Link:
             return self._locate((self._fields(body)["text"] or [""])[0])
         if token in (chat.LOOK_UP, GET_PROFILE):
             return self._look_up((self._fields(body)["text"] or [""])[0])
+        if token == boards.BOARD:
+            return self._board(*boards.read_ask(self._fields(body).get(fdo.DE_DATA, b"")))
+        if token == boards.POST:
+            return self._post(body)
         if token == chat.SEARCH:
             return self._search((self._fields(body)["text"] or [""])[0])
         if token == chat.FIND:
@@ -435,7 +449,7 @@ class Link:
     def _fields(self, body: bytes) -> dict:
         """The last value of each atom kind, plus every form field under "text"."""
         try:
-            atoms = fdo.decode(body)
+            atoms = fdo.whole(fdo.decode(body))
         except ValueError as error:
             self.record({"dir": "note", "type": "unreadable", "payload": str(error)})
             return {"text": []}
@@ -459,7 +473,7 @@ class Link:
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
                 self.saved = []
                 self.limit = self.members.load().get(accounts.key(self.name), {}).get("limit") or ""
-                self.me = myaol.Me(self.name, self.limit == "kids", self.post, self.hub, self.favorites)
+                self.me = myaol.Me(self.name, self.limit == "kids", self.post, self.hub, self.favorites, self.forum)
                 self.post.join(self.name, self.tell)
                 if self.relay:
                     self.known.clear()
@@ -486,7 +500,7 @@ class Link:
         self.rooms.leave(self)
         self.heard.clear()
         self.draft = self.sending = self.upload = self.download = None
-        self.listed, self.found = [], []
+        self.listed, self.found, self.writing, self.pieces = [], [], None, {}
         self.name = None
         return self._data(b"XS\0")
 
@@ -631,6 +645,62 @@ class Link:
                    if found else f'Nobody was found for "{words}".')
         return self._directory(message, entries=[entry for *_, entry in found[:chat.MOST_LISTED]])
 
+    def _board(self, what: int, number: int = 0, page: int = 0, response_id: bytes = b"") -> bytes:
+        """One step in the message boards. ``number`` is that of a board, topic or message."""
+        def show(window: str, atoms: bytes) -> bytes:
+            return self._stream(windows.close(window)) + self._stream(atoms, secret=True)
+
+        if self.me.kids:
+            return self._stream(windows.page("site", "Message Boards", "The message boards are turned off for this screen name.", (), response_id))
+        forum, hidden = self.forum, sorted(self.hub.denied(self.name))
+        board = forum.find(number) if what in (boards.TOPICS, boards.WRITE, boards.MARK_READ) and number else None
+        if what == boards.MARK_READ:
+            forum.mark_all(self.name, board.key if board else "")
+        if board and what in (boards.TOPICS, boards.MARK_READ):
+            return show("board", boards.topics_window(board, forum.topics(self.name, hidden, board.key, page), page, {}, response_id))
+        if what in (boards.FIND_NEW, boards.MARK_READ):
+            return show("board", boards.topics_window(None, forum.topics(self.name, hidden, page=page, new=True), page, {b.key: b.title for b in forum.all()}))
+        if what in (boards.WRITE, boards.REPLY):
+            first = forum.message(next(iter(forum.numbers(number)), 0)) if what == boards.REPLY else None
+            if not board and not first:
+                return self._board_note("This topic has been deleted.")
+            self.writing = (first.board, number) if first else (board.key, 0)
+            titles = {b.key: b.title for b in forum.all()}
+            return show("write", boards.write_window(titles.get(self.writing[0], ""), first.title if first else ""))
+        if what in (boards.READ, boards.MESSAGE):
+            message = forum.message(forum.start(self.name, number, hidden) if what == boards.READ else number, hidden)
+            if not message:
+                return self._board_note("This message has been deleted.")
+            if message.owner != accounts.key(self.name):  # after an answer, there may be others this member has not read
+                forum.mark(self.name, message.topic, message.number)
+            return show("message", boards.message_window(message, forum.numbers(message.topic, hidden), message.owner == accounts.key(self.name)))
+        if what == boards.DELETE:
+            return self._board_note("Do you want to delete this message? This cannot be undone. To keep it, close this window.",
+                                    [("Delete", boards.ask(boards.DELETE_NOW, number))])
+        if what == boards.DELETE_NOW:
+            message = forum.message(number)
+            if not forum.remove(number, self.name):
+                return self._board_note("This message cannot be deleted. It may be gone already.")
+            return (self._stream(windows.close("message")) + self._board(boards.TOPICS, windows.number(message.board))
+                    + self._board_note("The message was deleted."))
+        return show("boards", boards.boards_window(forum.all(), forum.counts(self.name, hidden), response_id))
+
+    def _board_note(self, text: str, buttons=()) -> bytes:
+        return self._stream(windows.close("boardnote")) + self._stream(windows.page("boardnote", "Message Boards", text, buttons, height=4))
+
+    def _post(self, body: bytes) -> bytes:
+        """"Post" in the window for a message."""
+        if not self.writing or self.me.kids:
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))  # a second click on Post
+        try:
+            number = self.forum.post(self.name, *self.writing, *boards.read_post(body))
+        except boards.Refused as reason:
+            return self._board_note(f"Not posted. {reason}")
+        except ValueError:
+            return self._board_note("Not posted. The message could not be read.")
+        self.writing = None
+        return self._stream(windows.close("write")) + self._board(boards.MESSAGE, number)
+
     def _look_up(self, name: str) -> bytes:
         """The profile of any member, or of the bot."""
         helper = self.hub.bot
@@ -658,10 +728,6 @@ class Link:
         def say(text):
             return self._stream(windows.close("buddychat")) + self._stream(windows.page("buddychat", "Buddy Chat", text))
 
-        self.inviting += body
-        if not self.inviting.endswith(fdo.atom(fdo.END)) and len(self.inviting) <= chat.MAX_INVITATION:
-            return b""  # more will come
-        body, self.inviting = self.inviting, b""
         try:
             people, message, room, window = chat.read_invitation(body)
         except ValueError:
@@ -833,6 +899,10 @@ class Link:
                 return self._room_list(response_id)
             if key == "chatnow":
                 return self._chat_now()
+            if key == "boards":
+                return self._board(boards.BOARDS, response_id=response_id)
+            if board := self.forum.find(key):
+                return self._board(boards.TOPICS, windows.number(board.key), response_id=response_id)
             if key == "memberdirectory":
                 return self._directory("", response_id)
             if key == "memberprofile":
@@ -859,7 +929,7 @@ class Link:
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in (*CHAT_LIST, "chatnow", "memberdirectory", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.
@@ -926,7 +996,7 @@ class Handler(socketserver.BaseRequestHandler):
 
         self.wake = wake
         link = Link(record, self.server.members, self.server.hub, wake, self.server.rooms, self.server.post,
-                    self.server.web, self.server.favorites)
+                    self.server.web, self.server.favorites, self.server.forum)
         link.relay = bool(self.server.tls) and self.request.selected_alpn_protocol() == sealed.PROTOCOL
         self.server.talks.add(self)
         try:
@@ -985,7 +1055,7 @@ class Server(socketserver.ThreadingTCPServer):
 
     def __init__(self, address, log: Path = None, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
                  hub: oscar.Hub = None, post: mail.Mail = None, pages_from: web.Web = None,
-                 favorites: myaol.Favorites = None):
+                 favorites: myaol.Favorites = None, forum: boards.Boards = None):
         self.log = log  # folder for a log of each connection, or None
         if log:
             log.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -998,6 +1068,7 @@ class Server(socketserver.ThreadingTCPServer):
         self.post = post or mail.Mail()
         self.web = pages_from or web.Web()
         self.favorites = favorites or myaol.Favorites()
+        self.forum = forum or boards.Boards()
         super().__init__(address, Handler)
 
     def sign_everyone_off(self, patience: float = 3):
@@ -1035,6 +1106,7 @@ def main():
     parser.add_argument("--buddies", type=Path, default=Path(__file__).with_name("buddies"),
                         help="folder for members' buddy lists")
     parser.add_argument("--mail", type=Path, default=mail.FILE, help="file for members' mail")
+    parser.add_argument("--boards", type=Path, default=boards.FILE, help="file for the message boards")
     parser.add_argument("--internet-mail", type=Path, default=internet.FILE, metavar="FILE",
                         help="settings for mail to and from the internet; off without this file (see internet.py)")
     parser.add_argument("--web", type=web.mode, default=web.OFF, metavar="MODE",
@@ -1059,7 +1131,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     with Server((args.host, args.port), args.log, tls, members, oscar.Hub(args.buddies),
-                post, web.Web(args.web), myaol.Favorites(myaol.FILE)) as server:
+                post, web.Web(args.web), myaol.Favorites(myaol.FILE), boards.Boards(args.boards)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
         if args.bot:
             server.hub.bot = bot.Bot(server.hub, args.bot, bot.KEY_FILE if tls else None, key_of=post.get_key)

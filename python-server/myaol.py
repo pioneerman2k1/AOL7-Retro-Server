@@ -56,7 +56,8 @@ class Favorites:
 class Me:
     """What the web pages know about the member who asks for them."""
 
-    def __init__(self, name: str, kids: bool, post, hub, favorites: Favorites):
+    def __init__(self, name: str, kids: bool, post, hub, favorites: Favorites, boards=None):
+        self.boards = boards  # boards.Boards
         self.name, self.kids, self.post, self.hub, self.favorites = name, kids, post, hub, favorites
 
     def profile(self, query: dict, own: bool) -> bytes:

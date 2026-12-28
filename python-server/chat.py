@@ -27,7 +27,6 @@ PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Sen
 PICKED_ONE = b"\1"  # in place of a name: the person last picked
 INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
 MAX_INVITED = 50  # names in one invitation
-MAX_INVITATION = 8000  # bytes
 ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
 ANNOUNCED = b"Ab"                                 # a line from somebody who is not in the list: name and text
 HOST = "OnlineHost"
@@ -250,7 +249,7 @@ def _text(text: str) -> bytes:
 def read_invitation(body: bytes) -> tuple:
     """(names, message, room, number to name the window by) from AOL's Buddy Chat window. Raises ValueError."""
     fields, tag, window = {}, 0, b""
-    for kind, data in fdo.decode(body):
+    for kind, data in fdo.whole(fdo.decode(body)):
         if kind == windows.RESPONSE_ID:
             window = data
         elif kind == windows.CONTEXT_TAG:
@@ -363,11 +362,7 @@ def _question(key: str, title: str, lines: list, height: int, label: str, typed:
               a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
               a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, height]))]
     atoms += [a(windows.APPEND, body[i:i + windows.TEXT_CHUNK]) for i in range(0, len(body), windows.TEXT_CHUNK)]
-    listed = [a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.SIZE, bytes([44, 8]))] if entries else []
-    for i, entry in enumerate(entries):
-        listed += [a(windows.START_SIBLING if i else windows.START_OBJECT, bytes([windows.BUTTON]) + windows.text_bytes(entry)),
-                   a(windows.SELECT_ACTION, fdo.atom(fdo.START_WAIT) + a(windows.SEND_TOKEN_ARG, chosen + i.to_bytes(2, "big")))]
-    listed += [a(windows.END_OBJECT)] if entries else []
+    listed = windows.choices([(entry, chosen + i.to_bytes(2, "big")) for i, entry in enumerate(entries)], 44, 8)
     others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + text.encode()),
                                                          a(windows.SELECT_ACTION, action))]
     return fdo.stream(

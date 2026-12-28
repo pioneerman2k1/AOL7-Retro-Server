@@ -34,7 +34,7 @@ A_FILE = b"\0\1"  # the kind; without it AOL ignores the file
 RECEIPT = (17, 26)  # the writer wants to know when it is read
 HAS_FILE = 1  # row flag. 2 would be a picture in the text
 TYPE = (0, 22)  # the kind of data in the next atom
-LARGE, LARGE_PART, LARGE_END = (0, 4), (0, 5), (0, 6)  # one atom cut into pieces
+LARGE, LARGE_PART, LARGE_END = fdo.LARGE, fdo.LARGE_PART, fdo.LARGE_END
 TEXT, PACKED_TEXT = b"\x40\0", b"\x44\0"
 TO, CC, BCC = 0, 1, 2
 

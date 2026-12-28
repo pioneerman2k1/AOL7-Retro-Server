@@ -18,6 +18,7 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `bot.py`: the optional chat bot, a messaging session without a connection. `unlock.py`: opens messages that relays locked for it, and locks its answers.
 - `chat.py`: chat rooms, and Buddy Chat's private ones.
+- `boards.py`, `boards.txt`: message boards, kept in `boards.db`.
 - `mail.py`: mail between members, kept in `mail.db` (SQLite). `sealed.py`: the server's part in locked messages.
 - `files.py`: attached files. `internet.py`: mail to and from the internet.
 - `sites.py`, `keywords.txt`: keywords for web sites, and channels. `myaol.py`: My AOL. Their pages are at `start.test` in `web.py`.
@@ -130,7 +131,19 @@ Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file tr
 marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
 
 A list (object type 4) of the server's own holds buttons (type 6) as its lines. A double click on one runs its action, so each
-line sends its number. The list of rooms and the Member Directory work this way.
+line sends its number. The list of rooms, the Member Directory and the message boards work this way. A button or line that sends a
+token with data of its own (14,12) sends only the first 4 bytes of that data.
+
+A field with more than about 90 characters comes in pieces, over several requests with the same token: (0,4) with the atom it
+is, (0,5) with data as often as needed, (0,6) with the last. The request is complete when it ends with (0,2). See `fdo.whole`.
+
+Packets get their numbers when they are built, so join them in the order they were built. If one arrives out of order, AOL shows
+nothing, waits, and then drops the connection.
+
+## Message boards
+All builds still hold windows from the time before: 2000bd (list of boards), 200058 (folders), 200726, 200072 and 200743 (messages),
+200065 ("Add A Message"). They open with (0,20), but 2000bd first asks the server for form 2000be, which nobody has, Post in
+200065 sends nothing by itself, and some buttons are blank. The server therefore sends windows of its own with the same words.
 
 Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 

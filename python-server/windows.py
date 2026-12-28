@@ -56,15 +56,25 @@ def close(key: str) -> bytes:
     return fdo.stream(a(CONTEXT_GID, window_id(key)), a(IF_FOUND, b"\1\2"), a(CLOSE), a(UPDATE), a(SKIP_TO, b"\1"), a(SKIP_TO, b"\2"))
 
 
-def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"", place: bytes = CENTER) -> bytes:
-    """A window with text and a row of (label, page key) buttons. In place of a key, bytes are the request to send."""
+def choices(lines, width: int, height: int) -> list:
+    """The atoms of a list of (text, request) lines. A double click on one sends its request."""
+    atoms = [fdo.atom(START_SIBLING, bytes([LIST])), fdo.atom(SIZE, bytes([width, height]))]
+    for i, (text, request) in enumerate(lines):
+        atoms += [fdo.atom(START_SIBLING if i else START_OBJECT, bytes([BUTTON]) + text_bytes(text)),
+                  fdo.atom(SELECT_ACTION, fdo.atom(fdo.START_WAIT) + fdo.atom(SEND_TOKEN_ARG, request))]
+    return [*atoms, fdo.atom(END_OBJECT)] if lines else []
+
+
+def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"", place: bytes = CENTER, height: int = 12, lines=()) -> bytes:
+    """A window with text, a list if there are ``lines`` (see choices), and a row of (label, page key) buttons. In place of a
+    key, bytes are the request to send."""
     a, body = fdo.atom, text_bytes(text)
     atoms = [a(RESPONSE_ID, response_id)] if response_id else []
     atoms += [a(PRESET_GID, window_id(key)),
               a(START_OBJECT, bytes([WINDOW]) + text_bytes(title)), a(ORIENTATION, COLUMN), a(POSITION, place),
-              a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([56, 12]))]
+              a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([56, height]))]
     atoms += [a(APPEND, body[i:i + TEXT_CHUNK]) for i in range(0, len(body), TEXT_CHUNK)]
-    atoms.append(a(END_DATA))
+    atoms += [a(END_DATA), *choices(lines, 56, 10)]
     if buttons:
         atoms += [a(START_SIBLING, bytes([GROUP])), a(ORIENTATION, ROW)]
         for i, (label, target) in enumerate(buttons):

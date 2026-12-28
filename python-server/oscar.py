@@ -181,6 +181,11 @@ class Hub:
             file.write(line.strip() + "\n")
         return True
 
+    def denied(self, owner: str) -> set:
+        """Keys of the people this member has blocked by name."""
+        with self.lock:
+            return {key(name) for name, kind, _ in self.items(owner).values() if kind == DENY}
+
     def blocks(self, owner: str, other: str) -> bool:
         """Has ``owner`` chosen not to be reached by ``other``?"""
         names = {kind: set() for kind in (BUDDY, PERMIT, DENY)}

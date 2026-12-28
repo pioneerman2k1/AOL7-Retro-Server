@@ -26,9 +26,9 @@ Download this repository and open a terminal in its `python-server` folder.
 
 It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. People cannot
 sign up by themselves. `python accounts.py list` shows the names; `password` and
-`remove` change or delete one. `remove` also erases the mailbox, buddy list, profile and favorites, after asking you to
+`remove` change or delete one. `remove` also erases the mailbox, buddy list, profile, favorites and messages on the boards, after asking you to
 type the name again, so the next person with that name starts fresh. Do it while the member is signed off.
-If you start the server with other places for these files, give `accounts.py` the same `--mail` and `--buddies`.
+If you start the server with other places for these files, give `accounts.py` the same `--mail`, `--buddies` and `--boards`.
 
 ## 3. Start the server
 
@@ -106,7 +106,7 @@ several hundred more. Sites need the web turned on (below). They are in `keyword
 Not every address in it was checked against saved pages, so a few may lead nowhere.
 
 **Parental controls.** `python accounts.py limit NAME kids` limits a child's account to the sites under Kids and
-Learning, without chat rooms or mail from the internet. `limit NAME teen` only keeps a member out of rooms that other members open,
+Learning, without chat rooms, message boards or mail from the internet. `limit NAME teen` only keeps a member out of rooms that other members open,
 private ones included; the Lobby and Slingo stay open. `limit NAME none` removes a limit. Changes count from the next sign-on.
 
 **Messages and buddies.** The Buddy List opens a few seconds after sign-on. Click
@@ -149,6 +149,20 @@ your name in a chat room, or press Ctrl+G and type your name. It is kept in the 
 **Member Directory.** This entry in AOL's People menu, or keyword `member directory`, finds members by words in their screen names or
 profiles, and shows who is online. Only members who wrote a profile are listed, never accounts limited to kids or teens, nor
 people when one of the two has blocked the other. Kids' accounts cannot search.
+
+**Message boards.** Keyword `boards`, or `games board` for one of them. A board has topics, and members add messages of up to 2,000
+characters, which stay until they are deleted. A topic opens at the first message you have not read, and **Find New** lists all
+topics with new ones. The boards are in `boards.txt`: change it as you like, no restart needed. Channels such as Games link to theirs.
+
+Members can delete their own messages. You can delete any, also while the server runs:
+
+    python boards.py list
+    python boards.py show <topic number>
+    python boards.py remove <message number>
+    python boards.py remove-topic <topic number>
+
+Messages from people a member has blocked by name are hidden from that member. Kids' accounts cannot open the boards. A member can write
+10 messages in 10 minutes. Everything is kept in `boards.db`, readable for you, with how far each member has read each topic.
 
 **Slingo.** Keyword `slingo` opens a chat room for the game and a page on where to find it. The game is not included.
 
@@ -223,7 +237,7 @@ What it does not do:
 
 - Mail to an internet address (with an @) leaves readable. One mail cannot go to both members and the internet.
 - Somebody who receives a file could, together with the server's owner, swap it for others who got the same mail.
-- Chat rooms, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
+- Chat rooms, message boards, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
 - Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
 - Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
   not trust your life to it. A server changed by a dishonest owner could also show members a false window.
@@ -261,8 +275,8 @@ without a restart. `welcome.txt` opens at sign-on.
 
 The server writes down nothing about who connects or what they do. To find a problem, start it with `--log`, repeat the
 problem, stop it, and start it again without. The folder `captures` then holds a log of each connection, and a line for each
-event is printed (on Linux the system may keep those: `journalctl`). There are no passwords and no text of mail, instant messages
-or chat in it, but it shows who was on and when, who wrote to whom, keywords and
+event is printed (on Linux the system may keep those: `journalctl`). There are no passwords and no text of mail, instant messages,
+message boards or chat in it, but it shows who was on and when, who wrote to whom, keywords and
 anything else typed. Look through it before sharing it, and delete it afterwards.
 
-What the server always keeps: accounts, buddy lists, reports from Notify AOL, and mail with its sender, receivers and time, which Status and Unsend need.
+What the server always keeps: accounts, buddy lists, reports from Notify AOL, the message boards, and mail with its sender, receivers and time, which Status and Unsend need.
