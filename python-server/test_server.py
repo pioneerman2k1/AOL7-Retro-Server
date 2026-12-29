@@ -12,6 +12,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import accounts
 import chat
 import fdo
 import names
@@ -348,6 +349,27 @@ class LinkTests(unittest.TestCase):
         self.assertIn(b"do not match", frames(link.feed(form(17, "Tester", "wrong1")))[-1].payload)
         self.assertIsNone(link.name)
         self.assertIn(b"Welcome, Tester", b"".join(f.payload for f in frames(link.feed(form(18, "Tester", "right1")))))
+
+    def test_new_member_creates_a_name(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        members = accounts.Accounts(folder / "accounts.json")
+        tx = iter(range(17, 100))
+        fill = lambda link, *fields: b"".join(f.payload for f in frames(link.feed(client(
+            next(tx), p3.DATA, windows.SIGN_ON + b"\0\0" + fdo.stream(*(fdo.atom(fdo.DE_DATA, x.encode()) for x in fields))))))
+        link = Link(members=members)  # not turned on
+        self.assertNotIn(b"Create a Screen", b"".join(f.payload for f in frames(link.feed(sign_on("New User", "")))))
+        self.assertNotIn(b"again:", fill(link, "\1"))
+        tx = iter(range(17, 100))
+        link = Link(members=members, sign_up=accounts.SignUp("Modem"), address="1")
+        self.assertIn(b"Create a Screen", b"".join(f.payload for f in frames(link.feed(sign_on("New User", "")))))
+        self.assertIn(b"Invitation code:", fill(link, "\1"))
+        self.assertIn(b"  Sign On  ", fill(link, "\2"))
+        fill(link, "\1")
+        self.assertIn(b"every field", fill(link, "Ann", "secret1", "secret1"))
+        self.assertIn(b"do not match", fill(link, "Ann", "secret1", "secret2", "modem"))
+        self.assertIsNone(link.name)
+        self.assertIn(b"Welcome, Ann", fill(link, "Ann", "secret1", "secret1", "modem"))
+        self.assertEqual((link.name, link.post.unread("Ann")), ("Ann", True))
 
     def test_no_pages_without_an_account(self):
         link = Link(members=OneMember())

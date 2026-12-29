@@ -32,6 +32,7 @@ class WelcomeTest(unittest.TestCase):
         heads = [*(windows.page(key, "x", "x") for key in windows.PICTURES), *(made(b"", services.About(canada=canada)) for made in services.WINDOWS.values() for canada in (False, True)),
                  *(chat.list_window([], kind=kind) for kind in (chat.SERVERS, chat.MEMBERS)), chat.room_window("x", 1, True)]
         asked = {data for window in (shown(), shown(mail=True), shown(kids=True), *heads) for kind, data in fdo.decode(window) if kind == art.ART}
+        asked -= {bytes.fromhex(picture) for _, picture, _ in chat.FONT_BUTTONS}  # those are in AOL itself
         self.assertEqual(asked, {number for number, _ in art.pictures().values()})
         self.assertEqual(len(asked), len(art.pictures()))
         for name, (number, _) in art.pictures().items():

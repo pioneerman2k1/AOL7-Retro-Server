@@ -120,6 +120,65 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.members.failures, {})
 
 
+class SignUpTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.members, self.post = accounts.Accounts(Path(folder.name) / "accounts.json"), mail.Mail()
+        self.join = accounts.SignUp()
+        patch = mock.patch("accounts._hash", lambda password, salt: password[::-1])  # quick
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def create(self, name, address="1", password="secret1", again="secret1", code=""):
+        return self.join.create(self.members, [self.post], address, name, password, again, code)
+
+    def test_create(self):
+        self.assertEqual(self.create("Ann  Bee "), "Ann Bee")
+        self.assertEqual(self.members.check("annbee", "secret1"), "Ann Bee")
+        self.post.deliver("Old Bob", "Ann", "left behind", b"x")
+        for name in ("ANNBEE", "Old Bob", "AOL Staff", "Admin1", "OnlineHost", "guest", "ab"):
+            with self.assertRaises(ValueError, msg=name):
+                self.create(name)
+        for wrong in ({"again": "secret2"}, {"password": "short", "again": "short"}):
+            with self.assertRaises(ValueError):
+                self.create("Cat", **wrong)
+        self.assertEqual(list(self.members.load()), ["annbee"])
+
+    def test_limits_for_a_day(self):
+        with mock.patch("accounts.time.monotonic", return_value=1000.0) as clock:
+            for i in range(3):
+                self.create(f"One {i}")
+            with self.assertRaisesRegex(ValueError, "today"):
+                self.create("One 3")
+            for i in range(self.join.PER_DAY - 3):
+                self.create(f"More {i}", address=str(i + 10))
+            with self.assertRaisesRegex(ValueError, "today"):
+                self.create("Too Late", address="2")
+            clock.return_value += self.join.DAY + 1
+            self.create("One 3")
+
+    def test_invitation_code(self):
+        self.join.code = "Modem"
+        self.create("Ann", code=" modem ")
+        for _ in range(self.join.WRONG_CODES):
+            with self.assertRaisesRegex(ValueError, "not right"):
+                self.create("Bob", code="guess")
+        with self.assertRaisesRegex(ValueError, "tomorrow"):
+            self.create("Bob", code="modem")
+        self.create("Bob", address="2", code="modem")
+
+    def test_many_changes_at_once(self):
+        other = accounts.Accounts(self.members.path)  # as accounts.py, next to the server
+        threads = [threading.Thread(target=(self.members, other)[i % 2].set, args=(f"Name {i}", "secret1", True)) for i in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(self.members.load()), 20)
+        self.assertEqual([p.name for p in self.members.path.parent.iterdir()], ["accounts.json"])
+
+
 class TurnTests(unittest.TestCase):
     def test_few_password_checks_at_once(self):
         now, most, lock = [0], [0], threading.Lock()

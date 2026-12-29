@@ -14,7 +14,7 @@
  *                     A the locked name of its file, before M       F more bytes of the file, locked       G its tag
  *                     I cookie[8], name[32], head, box, text: the instant message that follows
  *                     Y cookie[8], why the instant message that follows cannot be sent
- *                     V nothing: this relay can lock chat rooms
+ *                     V this relay can lock chat rooms. 1: and knows lines with fonts and colors (styled98.c)
  *                     R room[8], head, count, (name[32], box)..., text: the line of a private room that follows
  *                     W why the line that follows cannot be sent
  *   from the server:  H nothing: a sign of life every 30 seconds
@@ -48,6 +48,7 @@
 #include "unpack.h"
 #include "im98.h"
 #include "mail98.h"
+#include "styled98.h"
 
 #define MAX_TEXT (256 * 1024)
 #define MAX_RECORD (MAX_TEXT + 256 * 1024)
@@ -62,8 +63,9 @@
 #define MARK "\1AOL7KEY" /* 8 bytes; then the message's number and the position in its text, 4 bytes each */
 #define MARK_SIZE 16
 #define MOST 23 /* people in a chat room */
-#define LINE_ROOM 200
-#define LINE_SIZE 256 /* a locked line, whatever its length */
+#define LINE_ROOM STYLED_TEXT
+#define TYPED_ROOM 8000 /* what AOL sends for it, with the markup */
+#define LINE_SIZE STYLED_SIZE /* a locked line, whatever its length */
 
 /* AOL's atoms: protocol << 8 | number (see mail.py) */
 enum { STREAM = 0x0001, STREAM_END = 0x0002, STREAM_WAIT = 0x0011, LARGE = 0x0004, LARGE_PART = 0x0005, LARGE_END = 0x0006, TYPE = 0x0016,
@@ -120,11 +122,12 @@ struct mail {
     char sender[NAME_ROOM];
     struct talk *talk;
     /* the chat room */
-    BOOL locked_room;
+    BOOL locked_room, styled; /* its window has fonts and colors */
     BYTE room[8];
     struct person here[MOST + 1]; /* by their number */
     DWORD lines;
-    char typed[LINE_ROOM + 1], heard_line[LINE_SIZE + 1];
+    char typed[TYPED_ROOM + 1], heard_line[LINE_SIZE + 1], shown[STYLED_HTML];
+    BYTE line[LINE_SIZE]; /* what was typed, packed */
     int typed_size, speaker; /* whose line that is, or 0 */
     /* the server's last frame, to sign AOL off if the server disappears */
     BYTE last[8];
@@ -260,7 +263,7 @@ static BOOL signed_on(struct mail *m, const BYTE *name, size_t size) {
     char path[MAX_PATH + 64], who[NAME_ROOM];
     int i;
     fold(who, name, size);
-    if (m->has_key && !lstrcmp(who, m->name)) return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', NULL, 0);
+    if (m->has_key && !lstrcmp(who, m->name)) return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1", 1);
     m->has_key = FALSE;
     m->known_count = 0;
     lstrcpy(m->name, who);
@@ -282,7 +285,7 @@ static BOOL signed_on(struct mail *m, const BYTE *name, size_t size) {
     m->known_count = read_file(path, m->known, sizeof m->known) / sizeof *m->known;
     for (i = 0; i < m->known_count; i++) m->known[i].name[NAME_ROOM - 1] = 0; /* the file may be damaged */
     write_codes(m);
-    return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', NULL, 0);
+    return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1", 1);
 }
 
 /* ---- mail that AOL sends ---- */
@@ -783,22 +786,20 @@ static BOOL room_keys(struct mail *m, const char **problem) {
 
 /* A line was typed: give it to the server locked, or say why not. FALSE if the connection failed. */
 static BOOL line_leaving(struct mail *m) {
-    BYTE text[LINE_SIZE], locked[LINE_SIZE + TAG_SIZE], message_key[32], head[HEAD_SIZE], box[BOX_SIZE], room[8], count = 0;
+    BYTE locked[LINE_SIZE + TAG_SIZE], message_key[32], head[HEAD_SIZE], box[BOX_SIZE], room[8], count = 0;
     char label[SUBJECT_ROOM + 1];
     const char *problem = NULL;
     ptls_buffer_t out;
     BOOL ok = TRUE;
     int i;
     memcpy(room, m->room, 8);
-    memset(text, 0, sizeof text);
-    lstrcpy((char *)text, m->typed);
     if (!m->has_key) problem = "Not sent. Your key could not be read or saved, so this could not be encrypted.";
     else if (!room_keys(m, &problem)) return FALSE;
     if (!m->locked_room || memcmp(room, m->room, 8)) problem = "Not sent. You left the room."; /* while the server answered */
     ptls_buffer_init(&out, "", 0);
     if (!problem) {
         line_label(label, room, ++m->lines);
-        seal_message(&m->me, label, text, sizeof text, message_key, head, locked);
+        seal_message(&m->me, label, m->line, LINE_SIZE, message_key, head, locked);
         for (i = 1; i <= MOST; i++) if (*m->here[i].name) count++;
         ok = add(&out, room, 8) && add(&out, head, HEAD_SIZE) && add(&out, &count, 1);
         for (i = 1; i <= MOST && ok; i++)
@@ -807,7 +808,6 @@ static BOOL line_leaving(struct mail *m) {
         ptls_clear_memory(message_key, 32);
         if (!ok || !add(&out, locked, sizeof locked)) problem = "Not sent. This could not be encrypted.";
     }
-    ptls_clear_memory(text, sizeof text);
     ok = problem ? record(m, 'W', (const BYTE *)problem, lstrlen(problem)) : record(m, 'R', out.base, out.off);
     ptls_buffer_dispose(&out);
     return ok;
@@ -824,15 +824,19 @@ static BOOL typing(struct mail *m, const BYTE *p, const BYTE *end, ptls_buffer_t
         if (kind == FIELD || kind == LARGE_PART || kind == LARGE_END) {
             for (; size; data++, size--) {
                 char c = *data < 32 || (*data >= 127 && *data < 160) ? ' ' : (char)*data;
-                if (m->typed_size < LINE_ROOM && (c != ' ' || (m->typed_size && m->typed[m->typed_size - 1] != ' '))) m->typed[m->typed_size++] = c;
+                if (m->typed_size < (m->styled ? TYPED_ROOM : LINE_ROOM) && (c != ' ' || (m->typed_size && m->typed[m->typed_size - 1] != ' '))) m->typed[m->typed_size++] = c;
             }
         } else if (kind == STREAM || kind == STREAM_END) {
             if (kind == STREAM_END) {
                 while (m->typed_size && m->typed[m->typed_size - 1] == ' ') m->typed_size--;
                 m->typed[m->typed_size] = 0;
-                if (only_dice(m->typed)) put_atom(out, FIELD, m->typed, m->typed_size);
-                else if (m->typed_size) ok = line_leaving(m);
+                memset(m->line, 0, LINE_SIZE);
+                if (m->styled) styled_pack(m->typed, m->line);
+                else lstrcpy((char *)m->line, m->typed);
+                if (only_dice((const char *)m->line)) put_atom(out, FIELD, m->line, lstrlen((const char *)m->line));
+                else if (*m->line) ok = line_leaving(m);
                 ptls_clear_memory(m->typed, sizeof m->typed);
+                ptls_clear_memory(m->line, LINE_SIZE);
                 m->typed_size = 0;
             }
             put_atom(out, kind, NULL, 0);
@@ -894,6 +898,7 @@ static BOOL chatting(struct mail *m, const BYTE *p, size_t size, ptls_buffer_t *
         if ((size_t)(end - text) >= sizeof MARK - 1 + 9 && !memcmp(text, MARK, sizeof MARK - 1)) { /* a room begins */
             m->locked_room = text[sizeof MARK - 1] == 1;
             memcpy(m->room, text + sizeof MARK, 8);
+            m->styled = end - text > sizeof MARK - 1 + 9 && text[sizeof MARK + 8] == 1;
             memset(m->here, 0, sizeof m->here);
             m->lines = 0, m->speaker = 0;
             shown = m->locked_room ? LOCKED : READABLE;
@@ -911,7 +916,10 @@ static BOOL chatting(struct mail *m, const BYTE *p, size_t size, ptls_buffer_t *
         text = p + 3;
         if ((size_t)(end - text) < sizeof MARK - 1 || memcmp(text, MARK, sizeof MARK - 1)) shown = OPEN;
         else if (!m->speaker || m->speaker != p[2]) shown = LOST;
-        else {
+        else if (m->styled) {
+            styled_html((const BYTE *)m->heard_line, m->shown);
+            shown = m->shown;
+        } else {
             m->heard_line[LINE_ROOM] = 0;
             for (c = m->heard_line; *c; c++) if ((BYTE)*c < 32) *c = ' ';
             shown = m->heard_line;

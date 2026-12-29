@@ -42,6 +42,7 @@ import p3
 import pages
 import services
 import sealed
+import styled
 import sites
 import tunnel
 import web
@@ -53,6 +54,8 @@ HELLO, FLAP_DATA = 1, 2  # channels. After the hello, UK builds switch to P3 and
 MAIL_DELAY = 4  # seconds; AOL says "Welcome" first, and drops a sound that comes during another
 MAX_CONNECTIONS = 300  # each needs three open files, and Linux allows a program 1024
 MAX_TRIES = 3  # wrong passwords per connection
+MAX_FORMS = 10  # tries to create a screen name per connection
+MAX_CODE = 30  # characters in an invitation code
 MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
 PACKET = b"yc"  # token around the packets of tunnel.py
@@ -82,7 +85,8 @@ class Link:
 
     def __init__(self, record=lambda entry: None, members: accounts.Accounts = None, hub: oscar.Hub = None,
                  wake=lambda: None, rooms: chat.Rooms = None, post: mail.Mail = None, pages_from: web.Web = None,
-                 favorites: myaol.Favorites = None, forum: boards.Boards = None):
+                 favorites: myaol.Favorites = None, forum: boards.Boards = None, sign_up: accounts.SignUp = None, address: str = ""):
+        self.sign_up, self.address = sign_up, address  # None if members cannot create accounts; where the connection comes from
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
         self.rooms = rooms or chat.Rooms()
@@ -104,6 +108,7 @@ class Link:
         self.sending = None      # (message, lock) that waits for its file
         self.upload = self.download = None
         self.known = set()       # locked messages the relay can already open
+        self.styles = False      # whether the relay knows chat lines with fonts and colors
         self.visits = 0          # rooms entered so far
         self.limit = ""          # the limit of this account, see accounts.py
         self.started = time.monotonic()  # for the Online Clock
@@ -119,6 +124,7 @@ class Link:
         self.messages = deque()  # (connection, session, bytes for its client, or None to close), from any thread;
         # without a connection, a record for the relay
         self.tries = 0
+        self.joining, self.joined = False, 0  # whether the form for a new member is open, and how often it was sent
         self.online = False  # what the client shows; members have a name as well
         self.buf = bytearray()
         self.tx = self.rx = p3.SEQ_MAX  # last DATA seq we sent / accepted
@@ -164,6 +170,7 @@ class Link:
                 self.instant.add(body[:8], body[8:].decode("latin-1")[:300])
             elif kind == sealed.ROOMS:
                 self.rooms.able(self, True)
+                self.styles = body[:1] == b"\1"
             elif kind == sealed.LINE:
                 self.line = body[:sealed.ROOM_SIZE], sealed.Sealed(body[sealed.ROOM_SIZE:])
                 if len(self.line[1].text) != sealed.LINE_SIZE:
@@ -268,8 +275,8 @@ class Link:
                 out += payload[2:]
             else:
                 out += self._stream(payload[2:], secret=True) if payload[:2] == b"aT" else self._data(payload)
-        place = self.rooms.places.get(self) if moved else None
-        return out + (self._stream(chat.count(len(place[0].people))) if place else b"")
+        people = self.rooms.count(self) if moved else 0
+        return out + (self._stream(chat.count(people)) if people else b"")
 
     def _messaging(self) -> oscar.Session:
         """AOL has opened its messaging connection."""
@@ -501,14 +508,20 @@ class Link:
         Member". Without a correct pair the client gets a form to fill in."""
         if self.tries >= MAX_TRIES:
             return self._sign_off()
-        name, password = (self._fields(body)["text"] + ["", ""])[:2]
+        fields = self._fields(body)["text"]
+        if self.sign_up and not self.name and (self.joining or fields == [windows.SIGN_UP.decode()]):
+            if fields != [windows.BACK.decode()]:
+                return self._create(fields)
+            self.joining, fields = False, []
+        name, password = (fields + ["", ""])[:2]
         out = b"" if self.online else self._stream(fdo.stream(fdo.atom(fdo.ASYNC_ONLINE), fdo.atom(fdo.WAIT_OFF)))
         self.online = True
-        message = "Enter your screen name and password."
+        message = "Enter your screen name and password." + "\nNew here? Click Create a Screen Name." * bool(self.sign_up)
         if name and password:
             self.name = self.members.check(name, password)
             self.record({"dir": "note", "type": "sign-on" if self.name else "refused", "payload": name[:16]})
             if self.name:
+                self.joining = False
                 out += self._stream(web.settings())
                 out += self._stream(fdo.stream(fdo.atom(fdo.SCREEN_NAME, self.name.encode("latin-1", "replace")),
                                                fdo.atom(fdo.ASYNC_ONLINE, b"\1")))  # 1: with internet, for messaging
@@ -522,13 +535,41 @@ class Link:
                 timer = threading.Timer(MAIL_DELAY, self._waiting_mail, [self.name])
                 timer.daemon = True
                 timer.start()
-                return out + self._stream(windows.close("signon")) + self._open("welcome") + self._reminder() + self._stream(names.ask(0))
+                return out + self._stream(windows.close("signon")) + self._stream(windows.close("signup")) + self._open("welcome") + self._reminder() + self._stream(names.ask(0))
             self.tries += 1
             if self.tries >= MAX_TRIES:
                 return out + self._sign_off()
             message = "That screen name and password do not match an account. Please try again."
-        form = windows.sign_on_form(message, 16, accounts.MAX_PASSWORD)
-        return out + self._stream(windows.close("signon")) + self._stream(form)
+        form = windows.sign_on_form(message, 16, accounts.MAX_PASSWORD, bool(self.sign_up))
+        return out + self._stream(windows.close("signon")) + self._stream(windows.close("signup")) + self._stream(form)
+
+    def _create(self, fields: list) -> bytes:
+        """The form for a new member was asked for, or filled in."""
+        needed, message, typed = 4 if self.sign_up.code else 3, "", ""
+        if self.joining:
+            self.joined += 1
+            typed = chat.clean(fields[0] if fields else "", 16)
+            if self.joined > MAX_FORMS:
+                return self._sign_off()
+            try:
+                if len(fields) < needed or not all(fields[:needed]):
+                    raise ValueError("please fill in every field")
+                if self.hub.bot and accounts.key(fields[0]) == accounts.key(self.hub.bot.name):
+                    raise ValueError(f"{fields[0]} already exists")
+                name = self.sign_up.create(self.members, [self.post, self.hub, self.favorites, self.forum], self.address, *fields[:needed])
+            except ValueError as error:
+                message = str(error)[:1].upper() + str(error)[1:] + "."
+            else:
+                self.record({"dir": "note", "type": "new member", "payload": name})
+                accounts.welcome(name, self.post)
+                self.joining = False
+                return self._sign_on(fdo.stream(*(fdo.atom(fdo.DE_DATA, text.encode("latin-1")) for text in (name, fields[1]))))
+        self.joining = True
+        text = (f"{message}\n\n" if message else "") + (
+            f"Choose a screen name of 3 to 16 letters, numbers or spaces, starting with a letter. Everybody here can see it.\n\n"
+            f"The password has {accounts.MIN_PASSWORD} to {accounts.MAX_PASSWORD} characters. Use one that you use nowhere else.")
+        return (self._stream(windows.close("signon")) + self._stream(windows.close("signup"))
+                + self._stream(windows.sign_up_form(text, 16, accounts.MAX_PASSWORD, MAX_CODE if self.sign_up.code else 0, typed)))
 
     def _reminder(self) -> bytes:
         """What the member's calendar has for today and tomorrow."""
@@ -631,7 +672,7 @@ class Link:
     def _enter(self, name: str) -> bytes:
         if self.me.kids:
             return self._open("chat")
-        name = self.rooms.find(chat.clean(name, chat.MAX_NAME) or chat.LOBBY)
+        name = self.rooms.find(chat.room_name(name) or chat.LOBBY)
         if self.limit == "teen" and not chat.public(name):
             return self._room_list(message="This screen name can only enter the rooms of the server, such as the Lobby.")
         self.rooms.leave(self)
@@ -642,19 +683,24 @@ class Link:
         name = entered
         self.visits = (self.visits + 1) & 0xFFFF
         self.record({"dir": "note", "type": "chat room", "payload": name})
-        return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits, self.rooms.owns(self)))
+        return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits, self.rooms.owns(self), self.styled))
+
+    @property
+    def styled(self) -> bool:
+        """Whether chat windows have fonts and colors: AOL knows them, but older relays would mix them up in locked rooms."""
+        return self.styles or not self.relay
 
     def _say(self, text: str) -> bytes:
         """Something was typed in a chat room. If the room is locked, the relay sent the words before this, and there are none here."""
         line, self.line = self.line, None
-        if not self.rooms.locked(self) or chat.roll(self.name, text):
+        if not self.rooms.locked(self) or chat.roll(self.name, styled.parse(text)[0]):
             self.rooms.say(self, text)
             return b""
         if isinstance(line, tuple):
             line = "" if self.rooms.say_locked(self, line[0], self.post.get_key(self.name), line[1]) else "Not sent. You left the room."
         elif text and not line:
             line = "Not sent. Your AOL did not lock this."
-        return self._data(chat.announced(line)) if line else b""
+        return self._data(chat.announced(line, self.styled)) if line else b""
 
     def _chat_now(self) -> bytes:
         name, now = self.rooms.somewhere(self, self.limit == "teen"), self.rooms.places.get(self)
@@ -682,7 +728,7 @@ class Link:
             other.tell(b"aT" + windows.close("chatroom"))
             other.tell(b"aT" + windows.page("buddychat", "Buddy Chat", f"{self.name} has removed you from the room {room}."))
             text = f"{other.name} was removed. Only you can invite them again."
-        return out + self._chat() + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        return out + self._chat() + self._data(chat.announced(text, self.styled)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
 
     def _ignore(self, name: str) -> bytes:
         other, out = self._chosen(name)
@@ -692,7 +738,7 @@ class Link:
             self.ignored ^= {chat.key(other.name)}
             text = (f"You no longer see what {other.name} says. Click Ignore again to undo this."
                     if chat.key(other.name) in self.ignored else f"You see what {other.name} says again.")
-        return out + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        return out + self._data(chat.announced(text, self.styled)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
 
     def _room(self) -> str:
         place = self.rooms.places.get(self)
@@ -875,7 +921,7 @@ class Link:
         out += self._stream(fdo.stream(fdo.atom(windows.CONTEXT_RESPONSE, window), fdo.atom(windows.CLOSE), fdo.atom(windows.UPDATE), fdo.atom(fdo.WAIT_OFF)))
         if self.rooms.places.get(self) != before:
             self.visits = (self.visits + 1) & 0xFFFF
-            out += self._stream(windows.close("chatroom")) + self._stream(chat.room_window(room, self.visits, self.rooms.owns(self)))
+            out += self._stream(windows.close("chatroom")) + self._stream(chat.room_window(room, self.visits, self.rooms.owns(self), self.styled))
         return out + (say("\n\n".join(missing)) if missing else b"")
 
     def _join(self, number: int) -> bytes:
@@ -1144,7 +1190,7 @@ class Handler(socketserver.BaseRequestHandler):
 
         self.wake = wake
         link = Link(record, self.server.members, self.server.hub, wake, self.server.rooms, self.server.post,
-                    self.server.web, self.server.favorites, self.server.forum)
+                    self.server.web, self.server.favorites, self.server.forum, self.server.sign_up, self.client_address[0])
         link.relay = bool(self.server.tls) and self.request.selected_alpn_protocol() == sealed.PROTOCOL
         self.server.talks.add(self)
         try:
@@ -1204,7 +1250,8 @@ class Server(socketserver.ThreadingTCPServer):
 
     def __init__(self, address, log: Path = None, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
                  hub: oscar.Hub = None, post: mail.Mail = None, pages_from: web.Web = None,
-                 favorites: myaol.Favorites = None, forum: boards.Boards = None):
+                 favorites: myaol.Favorites = None, forum: boards.Boards = None, sign_up: accounts.SignUp = None):
+        self.sign_up = sign_up
         self.log = log  # folder for a log of each connection, or None
         if log:
             log.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1274,6 +1321,8 @@ def main():
                         help="where saved pages are kept once fetched, up to 500 MB")
     parser.add_argument("--bot", nargs="?", const=bot.NAME, metavar="NAME",
                         help=f"a chat bot who is always online for instant messages (default name: {bot.NAME})")
+    parser.add_argument("--no-sign-up", action="store_true", help="do not let people create their own screen names in AOL")
+    parser.add_argument("--invitation-code", default="", metavar="CODE", help="let only those create a screen name who know this code")
     parser.add_argument("--cert", type=Path, help="certificate file: accept only encrypted connections")
     parser.add_argument("--key", type=Path, help="private key that goes with --cert")
     args = parser.parse_args()
@@ -1281,7 +1330,10 @@ def main():
         parser.error("--cert and --key go together")
     tls = tls_context(args.cert, args.key) if args.cert else None
     members = accounts.Accounts(args.accounts)
-    if not members.load():
+    code = args.invitation_code.strip()
+    if len(code) > MAX_CODE or not code.isascii():
+        parser.error(f"an invitation code has up to {MAX_CODE} plain characters")
+    if not members.load() and args.no_sign_up:
         print("no accounts yet, so nobody can sign on: python accounts.py add NAME", flush=True)
     if args.bot and (not accounts.NAME.fullmatch(args.bot) or accounts.key(args.bot) in members.load()):
         parser.error(f"the bot cannot be called {args.bot}: a member has that name, or it is not a screen name")
@@ -1292,11 +1344,14 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     with Server((args.host, args.port), args.log, tls, members, oscar.Hub(args.buddies),
-                post, web.Web(args.web, args.web_pages), myaol.Favorites(myaol.FILE), boards.Boards(args.boards)) as server:
+                post, web.Web(args.web, args.web_pages), myaol.Favorites(myaol.FILE), boards.Boards(args.boards),
+                None if args.no_sign_up else accounts.SignUp(code)) as server:
         print(f"listening on {args.host}:{args.port} ({'TLS' if tls else 'not encrypted'}), Ctrl+C to stop", flush=True)
         if args.bot:
             server.hub.bot = bot.Bot(server.hub, args.bot, bot.KEY_FILE if tls else None, key_of=post.get_key)
             print(f"{args.bot} is online and answers instant messages", flush=True)
+        if not args.no_sign_up:
+            print("people can create their own screen names" + (" with the invitation code" if code else "") + "; --no-sign-up turns this off", flush=True)
         if post.internet:
             print("mail to and from the internet is on", flush=True)
             post.internet.start()

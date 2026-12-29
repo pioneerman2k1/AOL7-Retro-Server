@@ -24,14 +24,19 @@ Download this repository and open a terminal in its `python-server` folder.
 
     python accounts.py add "<screen name>"
 
-It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. People cannot
-sign up by themselves. `python accounts.py list` shows the names; `password` and
+It asks for a password (6 to 16 characters, as many as AOL's own box holds). Repeat for each person. `python accounts.py list` shows the names; `password` and
 `remove` change or delete one. `remove` also erases the mailbox, buddy list, profile, favorites, calendar and messages on the boards, after asking you to
 type the name again, so the next person with that name starts fresh. Do it while the member is signed off.
 If you start the server with other places for these files, give `accounts.py` the same `--mail`, `--buddies` and `--boards`.
 
 A new member finds a first mail, so AOL says "You've Got Mail" at the first sign-on. Its words are in `welcomemail.txt`: the first line is the
 subject, `{name}` becomes the screen name. Change it as you like before you create accounts; if the file is empty, no mail is sent.
+
+**People can also create their own screen name.** AOL's form for screen name and password (choose New User, Existing Member or Guest to get
+there) has the button **Create a Screen Name**. This is on unless you turn it off, so everybody who can reach your server can join it.
+`--no-sign-up` turns it off. With `--invitation-code CODE` only people who know the code can join.
+One internet address can create 3 names a day, all together 50, and after 10 wrong codes it has to wait a day. The counts start again when
+the server does. Members who come through your own `relay.py` share one address. New names have no limit for kids or teens until you set one.
 
 ## 3. Start the server
 
@@ -266,7 +271,8 @@ sees who writes to whom, when, and how much, but not the words, the files or the
 - **Private rooms.** A room opened with **Buddy Chat** is encrypted if the person who opened it is set up this way, and then only others who are
   can enter. The first line in the room says whether it is. The server still sees who is there, when somebody writes, the name of the room and
   the text of the invitation. Rooms that anyone can enter, such as the Lobby, are not encrypted.
-- **Same version.** Private rooms need the newest `aol7patch.exe`: older ones encrypt only mail and instant messages.
+- **Same version.** Fonts and colors in chat need the newest `aol7patch.exe`. With an older one people see and write plain text, and
+  with the oldest, which encrypt only mail and instant messages, they cannot enter encrypted rooms.
 - **Keep a copy of your key.** It is made at the first sign-on and kept in the folder `mailkeys` in AOL's folder.
   Without it, mail you received can never be read again, by anyone. Copy the folder to a floppy or CD, and
   to a new computer before the first sign-on there. Undo in the setup program leaves it alone.

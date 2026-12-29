@@ -36,6 +36,7 @@ PICTURES = {"setparentalcontrols": "h_lock", "setparentalcontrolskids": "h_lock"
             "news": "h_news", "aollive": "h_live", "help": "h_help"}  # next to the name of a window
 OPEN_PAGE = b"zA"        # our own token: a button asks for page number n
 SIGN_ON = b"zS"          # our own token: the sign-on form was sent
+SIGN_UP, BACK = b"\1", b"\2"  # sent with it, alone: show the form for a new member, or the usual one again
 TEXT_CHUNK = 200
 IF_FOUND, SKIP_TO = (15, 19), (0, 7)  # if the last step worked, go on up to mark 1, or else from there to mark 2
 MISSING_ART = b"fh"      # a window needs pictures AOL does not have, and stays hidden until it knows
@@ -132,19 +133,33 @@ def page(key: str, title: str, text: str, buttons=(), response_id: bytes = b"", 
     return fdo.stream(*atoms, a(END_OBJECT), a(UPDATE), a(fdo.WAIT_OFF))
 
 
-def sign_on_form(message: str, name_size: int, password_size: int) -> bytes:
-    """Ask for a screen name and password; the button sends both as SIGN_ON."""
+def _typing_form(name: str, title: str, message: str, rows: int, fields: list, button: str, others: list, typed: str = "") -> bytes:
+    """``fields``: (label, characters, hide what is typed); ``typed`` is already in the first. The button sends them all as SIGN_ON; ``others`` are (label, what to send)."""
     a, yes = fdo.atom, b"\1"
-    atoms = [a(PRESET_GID, window_id("signon")),
-             a(START_OBJECT, bytes([WINDOW]) + b"Sign On"), a(ORIENTATION, COLUMN), a(POSITION, CENTER), color(FACE, CREAM),
-             a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([44, 3])), a(APPEND, text_bytes(message)), a(END_DATA)]
-    for tag, (label, size) in enumerate((("Screen Name:", name_size), ("Password:", password_size)), 1):
-        atoms += [a(START_SIBLING, bytes([EDIT]) + label.encode()), a(SIZE, bytes([20, 1]) + size.to_bytes(2, "big")),
-                  a(TAG, bytes([tag])), a(TITLE_LEFT, b"\0"), a(WRITABLE, yes)]
-    atoms.append(a(HIDE_TYPING, yes))  # the last field, the password
+    atoms = [a(PRESET_GID, window_id(name)),
+             a(START_OBJECT, bytes([WINDOW]) + title.encode()), a(ORIENTATION, COLUMN), a(POSITION, CENTER), color(FACE, CREAM),
+             a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([44, rows])), a(APPEND, text_bytes(message)), a(END_DATA)]
     collect = [a(START_EXTRACT), a(BUFFER_TOKEN, SIGN_ON)]
-    for tag in (1, 2):
+    for tag, (label, size, hide) in enumerate(fields, 1):
+        atoms += [a(START_SIBLING, bytes([EDIT]) + label.encode()), a(SIZE, bytes([20, 1]) + size.to_bytes(2, "big")),
+                  a(TAG, bytes([tag])), a(TITLE_LEFT, b"\0"), a(WRITABLE, yes), *([a(HIDE_TYPING, yes)] if hide else []),
+                  *([a(APPEND, text_bytes(typed)), a(END_DATA)] if typed and tag == 1 else [])]
         collect += [a(CONTEXT_TAG, bytes([tag])), a(GET_DATA), a(END_CONTEXT)]
-    atoms += [a(START_SIBLING, bytes([BUTTON]) + b"  Sign On  "), *colors(), a(DEFAULT, yes),
+    atoms += [a(START_SIBLING, bytes([BUTTON]) + f"  {button}  ".encode()), *colors(), a(DEFAULT, yes),
               a(SELECT_ACTION, fdo.stream(*collect, a(END_EXTRACT), a(SEND_BUFFER)))]
-    return fdo.stream(*atoms, a(END_OBJECT), a(UPDATE), a(fdo.WAIT_OFF))
+    for label, what in others:
+        atoms += [a(START_SIBLING, bytes([BUTTON]) + f"  {label}  ".encode()), *colors(), a(SELECT_ACTION, ask(SIGN_ON + what))]
+    return fdo.stream(*atoms, a(END_OBJECT), a(CONTEXT_TAG, yes), a(FOCUS), a(END_CONTEXT), a(UPDATE), a(fdo.WAIT_OFF))
+
+
+def sign_on_form(message: str, name_size: int, password_size: int, sign_up: bool = False) -> bytes:
+    """Ask for a screen name and password; the button sends both as SIGN_ON."""
+    return _typing_form("signon", "Sign On", message, 3, [("Screen Name:", name_size, False), ("Password:", password_size, True)], "Sign On",
+                        [("Create a Screen Name", SIGN_UP)] if sign_up else [])
+
+
+def sign_up_form(message: str, name_size: int, password_size: int, code_size: int = 0, name: str = "") -> bytes:
+    """For a new member. ``code_size`` is 0 if no invitation code is needed."""
+    return _typing_form("signup", "Create a Screen Name", message, 7,
+                        [("Screen Name:", name_size, False), ("Password:", password_size, True), ("Password again:", password_size, True),
+                         *([("Invitation code:", code_size, False)] if code_size else [])], "Create", [("Back", BACK)], name)

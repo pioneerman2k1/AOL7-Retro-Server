@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -56,10 +57,27 @@ class ChatTests(unittest.TestCase):
         bob = self.join("Bob")
         self.assertEqual(self.send(bob, chat.ENTER, " LOBBY ")[-2:], [b"CA\1Ann\0", b"CA\2Bob\0"])
         self.assertEqual(self.heard(ann), [b"CA\2Bob\0"])
-        self.assertEqual(self.send(bob, chat.SAY, "hi <b> &\r\n there"), [b"AA\2hi <b> & there\0"])
-        self.assertEqual(self.heard(ann), [b"AA\2hi <b> & there\0"])
+        typed = '<HTML><FONT  SIZE=2 PTSIZE=10 FAMILY="SANSSERIF" FACE="Arial" LANG="0">hi <A HREF="x"><B>&amp;\r\n there</B></A></FONT></HTML>'
+        line = b"AA\2hi <B>&amp; there</B> \0"
+        self.assertEqual(self.send(bob, chat.SAY, typed), [line])
+        self.assertEqual(self.heard(ann), [line])
         self.assertEqual(self.send(bob, chat.SAY, " \0\r\n "), [])
         self.assertEqual(self.rooms.list(), [("Lobby", 2)])
+
+    def test_window_of_an_older_setup_program(self):
+        ann, bob = self.join("Ann", "Lobby"), self.join("Bob")
+        bob.relay = True  # one that did not say that it knows styles
+        self.assertNotIn(fdo.atom(windows.MAKE_HTML), b"".join(sent for sent in self.send(bob, chat.ENTER, "Lobby") if b"Send" in sent).split(b"Notify")[0])
+        self.heard(ann)
+        self.send(ann, chat.SAY, "<B>a &lt; b</B>")
+        self.assertTrue(self.heard(bob)[-1].endswith(b"AA\1a < b\0"))
+        self.send(bob, chat.SAY, "<B>a")
+        self.assertEqual(self.heard(ann)[-1], b"AA\2&lt;B&gt;a\0")
+
+    def test_room_names_hold_no_html(self):
+        ann = self.join("Ann")
+        self.assertNotIn(b"<B>", b"".join(self.send(ann, chat.ENTER, "<B>Den&lt;")))
+        self.assertEqual([name for name, _ in self.rooms.list()], ["Lobby", "B Den lt;"])
 
     def test_number_of_people(self):
         ann, seen = self.join("Ann", "Lobby"), []
@@ -70,6 +88,28 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([len(one) for one in seen], [1, 1, 0])
         self.assertIn(b"People Here - 2", seen[0][0])
         self.assertIn(b"People Here - 1", seen[1][0])
+
+    def test_somebody_who_is_just_entering_counts(self):
+        ann, seen = self.join("Ann", "Lobby"), []
+        real, asked = ann.tell, []
+
+        def tell(payload):  # Ann's thread writes the number at once, while Bob is still entering
+            real(payload)
+            asked.append(threading.Thread(target=lambda: seen.append(b"".join(self.split(ann.flush(), counts=True)))))
+            asked[-1].start()
+            asked[-1].join(0.2)
+
+        ann.tell = tell
+        self.join("Bob", "Lobby")
+        for one in asked:
+            one.join(5)
+        self.assertIn(b"People Here - 2", b"".join(seen))
+        self.assertNotIn(b"People Here - 1", b"".join(seen))
+
+    def test_window_follows_the_talk(self):
+        for in_html in (True, False):
+            shown = chat.room_window("Den", 1, in_html=in_html)
+            self.assertIn(fdo.atom(chat.FOLLOW, b"\1") + fdo.atom(chat.MOST_TEXT, b"\x60\0"), shown)
 
     def test_dice(self):
         ann, bob = self.join("Ann", "Den"), self.join("Bob", "Den")
@@ -100,8 +140,8 @@ class ChatTests(unittest.TestCase):
         out = self.send(self.join("Ann"), chat.ENTER, "Den")
         window = next(i for i, sent in enumerate(out) if fdo.atom(chat.USE_WINDOW) in sent)
         self.assertEqual(out[window + 1:], [b"CA\1Ann\0"])
-        self.assertIn(fdo.atom(windows.TAG, b"\1\0"), out[window])
-        self.assertIn(fdo.atom(windows.TAG, b"\1\1"), out[window])
+        self.assertIn(fdo.atom(windows.TAG, b"\1\0"), b"".join(out[:window + 1]))
+        self.assertIn(fdo.atom(windows.TAG, b"\1\1"), b"".join(out[:window + 1]))
 
     def test_typing_field_cannot_be_mistaken_for_a_person(self):
         self.assertGreater(int.from_bytes(chat.TYPED_TAG, "big"), 0x101)

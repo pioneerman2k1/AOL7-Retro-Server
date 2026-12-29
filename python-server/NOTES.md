@@ -17,9 +17,11 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption on a modern PC.
 - `names.py`: the list of screen names AOL offers at sign-on.
-- `accounts.py`: screen names, salted scrypt hashes in `accounts.json`. `add` also puts `welcomemail.txt` into the new mailbox.
+- `accounts.py`: screen names, salted scrypt hashes in `accounts.json`. `add` also puts `welcomemail.txt` into the new mailbox. `SignUp` lets people do it in AOL (`--no-sign-up` turns it off):
+  the form sends its fields with the token of the sign-on form, `zS`; alone, 1 asks for it and 2 leaves it. The server and `accounts.py` take turns with a file `accounts.json.lock`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `bot.py`: the optional chat bot, a messaging session without a connection. `unlock.py`: opens messages that relays locked for it, and locks its answers.
+- `styled.py`: chat lines with fonts and colors, made safe; `setup-tool/styled98.c` does the same for encrypted rooms.
 - `chat.py`: chat rooms, and Buddy Chat's private ones.
 - `boards.py`, `boards.txt`: message boards, kept in `boards.db`.
 - `mail.py`: mail between members, kept in `mail.db` (SQLite). `sealed.py`: the server's part in locked messages.
@@ -166,7 +168,15 @@ page before the room. Ignoring, dice and rooms like "Lobby 2" are done by the se
 
 Only the US build has AOL's own room window (form 2cd282), so the server sends one to all builds. It is laid out like the window of AOL 7.0 UK
 in a YouTube recording (T7LDP47dCTM, at 2:40). What differs on purpose:
-- No font, size and color buttons: lines travel as plain text, and the relay would first have to clean the HTML of strangers.
+- The font bar uses AOL's own commands and little pictures, (25,6), (25,9), (25,10) and (25,20). The real chat window has no buttons
+  for the size; those are from AOL's window for instant messages. Its button with a smiley is missing.
+- AOL's field sends what was typed as HTML, with tags typed by hand as they are. Nobody's HTML is passed on: `styled.py` keeps the words, up
+  to 9 changes of style, and unknown tags such as `<grin>` as text. In encrypted rooms the relay does this, before locking and again
+  after opening a line, because the server cannot.
+- **A line must stay short.** AOL showed one of 340 bytes of HTML, stopped showing anything after 380, and crashed after 1,870. The limit
+  here is 320: what does not fit loses its last styles, then its last words.
+- Each line ends in the usual style, or AOL writes the next person's name in the style of the line before.
+- Relays from before there were styles get a plain window, and say nothing with their record V. In a room with both, they see the words.
 - What the menu "Chat Options" held is not known. The button opens a page that says so and names what works here.
 - "Notify AOL" is a short form of ours (token `zH`). The report goes to the server's owner, without the lines of the room.
 - "Eject" is an addition, for the member who opened a private room.
@@ -174,6 +184,8 @@ in a YouTube recording (T7LDP47dCTM, at 2:40). What differs on purpose:
 "People Here - 5" is a label the server rewrites with (16,24). Select window and label with (1,9) and (1,10); if the window is gone, (15,19) and (0,7) skip the
 rest. Close both selections with (1,29), the label's and the window's: otherwise AOL shows one error after another and has to be ended.
 The label must not carry the tag of AOL's own form (0x105), or the list stays empty.
+The text of the room needs (16,33) 1, or it does not scroll down to new lines, and (16,67) `6000`, or nothing new is shown once it is full (after about
+40,000 characters). With it the oldest lines go. AOL's own window for instant messages has both.
 People and lines that arrive while AOL still fetches the pictures of the window are lost, with an error. The Welcome window therefore
 names these pictures too, hidden, so AOL has them before the first room.
 

@@ -2,6 +2,7 @@
 
 Needs Windows, and setup-tool/build.bat to have run once: it fetches and builds the encryption libraries.
 """
+import html
 import os
 import shutil
 import socket
@@ -72,7 +73,7 @@ class Relay:
         (folder / "main.c").write_text(MAIN)
         libs, cifra = TOOL / "libs" / "picotls", TOOL / "libs" / "picotls" / "deps" / "cifra" / "src"
         includes = (TOOL / "libc98", TOOL, libs / "include", cifra, libs / "deps" / "micro-ecc", TOOL / "libs" / "mlkem-native" / "mlkem")
-        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "seal", "unpack")]
+        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "styled98", "seal", "unpack")]
         subprocess.run([CLANG, "--target=i686-pc-windows-msvc", "-march=pentium", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
                         "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST", "-DSILENCE=4",
                         "-D__thread=", "-DPTLS_HAVE_LOG=0", "-DPTLS_MINICRYPTO_HAVE_X25519MLKEM768=1", "-DuECC_PLATFORM=uECC_arch_other",
@@ -750,9 +751,11 @@ class LockedMailTests(unittest.TestCase):
             ann, bob = self.den()
             for i, text in enumerate(("meet at noon", "x" * 200, "caf\xe9 & <b>")):
                 for who, other, number in ((ann, bob, b"\1"), (bob, ann, b"\2")):
-                    self.ask_for(who, chat.SAY, text)
+                    self.ask_for(who, chat.SAY, html.escape(text, quote=False))
                     for reader in (other, who):
-                        self.assertEqual(reader.chat(), [b"AA" + number + text.encode("latin-1") + b"\0"], (i, number))
+                        self.assertEqual(reader.chat(), [b"AA" + number + html.escape(text, quote=False).encode("latin-1") + b"\0"], (i, number))
+            self.ask_for(ann, chat.SAY, '<HTML><FONT SIZE=4 PTSIZE=14 FACE="Tahoma"><IMG SRC="x">red <U>noon</U></FONT></HTML>')
+            self.assertEqual(bob.chat(), [b'AA\1<FONT FACE="Tahoma" SIZE=4>red <U>noon</U><FONT FACE="Arial" SIZE=2> \0'])
             half = fdo.stream(fdo.atom(fdo.DE_DATA, b"at noon, \r\n in "))
             ann.say(chat.SAY, half[:-3])  # AOL cuts long ones
             ann.say(chat.SAY, fdo.atom(fdo.DE_DATA, b"pieces  "), fdo.atom(fdo.END))
@@ -770,11 +773,23 @@ class LockedMailTests(unittest.TestCase):
             self.assertNotIn("noon".encode().hex(), log.read_text())
         self.ask_for(bob, chat.ENTER, "Lobby")  # from there on the server can read it, and AOL says so
         self.assertEqual(bob.chat(2), [READABLE, b"CA\1Bob Bee\0"])
-        self.assertEqual(ann.chat(4)[-1], b"CB\2")
+        self.assertEqual(ann.chat(5)[-1], b"CB\2")
         self.ask_for(bob, chat.SAY, "hello all")
         self.assertEqual(bob.chat(), [b"AA\1hello all\0"])
         self.ask_for(ann, chat.SAY, "alone")
         self.assertEqual(ann.chat(), [b"AA\1alone\0"])
+
+    def test_private_room_with_an_older_relay(self):
+        ann, bob = self.both()
+        number, = self.invite(ann, "Bob Bee", "Den", bob)
+        self.server.rooms.relays["bobbee"].styles = False  # his window is plain, and so is what he types and sees
+        self.ask_for(bob, chat.JOIN, number)
+        ann.chat(3), bob.chat(3)
+        self.ask_for(ann, chat.SAY, "<B>a &lt; b</B>")
+        self.assertEqual(bob.chat(), [b"AA\1a < b\0"])
+        self.assertEqual(ann.chat(), [b"AA\1<B>a &lt; b</B> \0"])
+        self.ask_for(bob, chat.SAY, "<B>a")
+        self.assertEqual(ann.chat(), [b"AA\2&lt;B&gt;a\0"])
 
     def test_private_room_needs_a_relay(self):
         ann, _ = self.both()

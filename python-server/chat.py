@@ -9,10 +9,12 @@ import re
 import secrets
 import threading
 
+import art
 import fdo
 import layout
 import sealed
 import services
+import styled
 import windows
 
 LOBBY, SLINGO = "Lobby", "Slingo"  # when one of these is full, "Lobby 2" opens; rooms of members have no copies
@@ -46,6 +48,16 @@ TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects 
 COUNT_TAG = b"\2\3"                              # "People Here - 5"
 TYPED_TAG = b"\2\0"                              # not below 256: the people in the list have those
 NEW_MESSAGE, TO_FIELD, MESSAGE_FIELD = bytes.fromhex("29b443"), b"\1", b"\2"  # AOL's window for an instant message
+FONTS_TAG = b"\2\4"
+FOLLOW = (16, 33)                                 # a text area that scrolls down to each new line, as AOL's own for messages do
+MOST_TEXT = (16, 67)                              # when there is more, the oldest goes. Without it, nothing new is shown once the area is full
+LIST_KIND = (16, 69)                              # 0: one line that opens
+TEXT_OF_CHOSEN, KEEP_COLLECTED, USE_COLLECTED, RUN_WITH = (3, 9), (0, 12), (0, 21), (0, 10)  # what is chosen in a list, handed to another command
+SET_COLOR, SET_SIZE, SET_LOOK, SET_FONT = (25, 6), (25, 9), (25, 10), (25, 20)  # for what is typed next, or for the marked words
+FONT_BUTTONS = [("Bold", "01007ae8", fdo.atom(SET_LOOK, b"\1")), ("Italics", "01007ae9", fdo.atom(SET_LOOK, b"\2")),
+                ("Underline", "01007aea", fdo.atom(SET_LOOK, b"\4")), ("Text Color", "01007ae6", fdo.atom(SET_COLOR)),
+                ("Reduce Font Size", "01007ae3", fdo.atom(SET_SIZE, b"\1")), ("Reset Font Size", "01007ae4", fdo.atom(SET_SIZE, b"\3")),
+                ("Enlarge Font Size", "01007ae5", fdo.atom(SET_SIZE, b"\7"))]
 USE_WINDOW = (11, 0)                              # the chat tool takes over the selected window
 
 
@@ -76,6 +88,11 @@ def copies(name: str):
 
 def clean(text: str, limit: int) -> str:
     return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text).split())[:limit].strip()
+
+
+def room_name(typed: str) -> str:
+    """AOL writes it in the window as it is, where it could be taken for HTML."""
+    return clean(re.sub("[<>&]", " ", typed), MAX_NAME)
 
 
 def matches(words: str, name: str, text: str = "") -> bool:
@@ -157,7 +174,7 @@ class Rooms:
             number = next(n for n in range(1, MOST + 1) if n not in room.people)
             self.rooms[key(name)] = room
             if able:
-                member.tell(_notice(room))
+                member.tell(_notice(room, member.styled))
             room.tell(ARRIVED + bytes([number]) + _text(member.name))
             for n, other in room.people.items():
                 member.tell(ARRIVED + bytes([n]) + _text(other.name))
@@ -177,6 +194,12 @@ class Rooms:
             else:
                 del self.rooms[key(room.name)]
                 self.guests.pop(key(room.name), None)
+
+    def count(self, member) -> int:
+        """How many people are in this member's room. Somebody who is just entering is counted: this waits for the lock."""
+        with self.lock:
+            room = self.places.get(member, (None, 0))[0]
+            return len(room.people) if room else 0
 
     def able(self, member, yes: bool):
         """Whether this member's relay can lock what is said in private rooms."""
@@ -259,15 +282,15 @@ class Rooms:
             return next((other for other in room.people.values() if key(other.name) == key(name)), None) if room else None
 
     def say(self, member, text: str):
-        text = clean(text, MAX_LINE)
+        text, styles = styled.parse(text) if member.styled else (clean(text, MAX_LINE), [])
         with self.lock:
             room, number = self.places.get(member, (None, 0))
             rolled = roll(member.name, text)
             if room and text and (rolled or not room.locked):
-                line = announced(rolled) if rolled else LINE + bytes([number]) + _text(text)
+                line = LINE + bytes([number])
                 for other in room.people.values():
                     if key(member.name) not in other.ignored:
-                        other.tell(line)
+                        other.tell(announced(rolled, other.styled) if rolled else line + _text(styled.markup(text, styles) if other.styled else text))
 
     def say_locked(self, member, number: bytes, public: bytes, line: sealed.Sealed) -> bool:
         """Pass on a line that the relay of this member locked for each person. False if it is not for this room."""
@@ -296,15 +319,16 @@ def roll(name: str, text: str) -> str:
     return f"{name} rolled {dice} {sides}-sided {'die' if dice == 1 else 'dice'}: {numbers}"
 
 
-def announced(text: str) -> bytes:
-    """A line from the server. Each part: its size and the two bytes of its character set (0 is the usual one), then the text."""
-    parts = [part.encode("latin-1", "replace")[:250] for part in (HOST, text)]
+def announced(text: str, in_html: bool = False) -> bytes:
+    """A line from the server, for a window that shows HTML or not. Each part: its size and the two bytes of its character set (0 is the usual one), then the text."""
+    text = text[:200]
+    parts = [part.encode("latin-1", "replace")[:250] for part in (HOST, html.escape(text, quote=False) if in_html else text)]
     return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
 
 
-def _notice(room: Room) -> bytes:
-    """The first line of a room, for a relay: it writes there whether the room is encrypted."""
-    parts = HOST.encode(), sealed.MARK + bytes([room.locked]) + room.number
+def _notice(room: Room, in_html: bool = False) -> bytes:
+    """The first line of a room, for a relay: it writes there whether the room is encrypted. It has to know what the window shows."""
+    parts = HOST.encode(), sealed.MARK + bytes([room.locked]) + room.number + bytes([in_html])
     return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
 
 
@@ -323,7 +347,7 @@ def read_invitation(body: bytes) -> tuple:
         elif kind == fdo.DE_DATA:
             fields[tag] = data.decode("latin-1")
     names = [clean(name, 40) for name in re.split(r"[,;\r\n]", fields.get(6, ""))]
-    return [name for name in names if name], clean(fields.get(2, ""), MAX_LINE), clean(fields.get(5, ""), MAX_NAME), window
+    return [name for name in names if name], clean(fields.get(2, ""), MAX_LINE), room_name(fields.get(5, "")), window
 
 
 def invitation(sender: str, message: str, room: str, number: int, locked: bool = False) -> bytes:
@@ -333,10 +357,29 @@ def invitation(sender: str, message: str, room: str, number: int, locked: bool =
     return windows.page(f"invitation{number}", "Buddy Chat Invitation", text, [("Go", JOIN + number.to_bytes(3, "big"))])
 
 
-def room_window(name: str, visit: int, owner: bool = False) -> bytes:
+def _font_bar() -> list:
+    """AOL's own commands, as in its windows for chat and instant messages, with the little pictures AOL already has for them.
+    The three for the size are only in the latter; the real chat window has none."""
+    a, sibling, bar = fdo.atom, windows.START_SIBLING, 263
+    field = (a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE))
+    chosen = fdo.stream(a(windows.CONTEXT_TAG, FONTS_TAG), a(windows.START_EXTRACT, b"\0"), a(TEXT_OF_CHOSEN), a(KEEP_COLLECTED), a(windows.END_CONTEXT),
+                        a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.UPDATE), a(USE_COLLECTED), a(RUN_WITH, bytes(SET_FONT)),
+                        a(windows.END_EXTRACT), a(windows.END_CONTEXT))
+    atoms = [a(sibling, bytes([windows.LIST])), a(windows.TAG, FONTS_TAG), a(LIST_KIND, b"\1"), *layout.place(6, bar, 176, 20), a(windows.FONT, windows.SMALL)]
+    for i, font in enumerate(reversed(styled.FONTS)):  # AOL puts each new one on top, and shows the last
+        atoms += [a(sibling if i else windows.START_OBJECT, bytes([windows.BUTTON]) + font.encode())]
+    atoms += [a(windows.END_OBJECT), a(windows.SELECT_ACTION, chosen)]
+    for i, (tip, picture, command) in enumerate(FONT_BUTTONS):
+        atoms += [a(sibling, bytes([windows.BUTTON])), *layout.place(190 + 25 * i, bar, 23, 19), a(layout.TIP, tip.encode()), a(art.ART, bytes.fromhex(picture)),
+                  a(windows.STYLE, layout.PICTURE_ONLY), a(windows.SELECT_ACTION, fdo.stream(*field, command))]
+    return atoms
+
+
+def room_window(name: str, visit: int, owner: bool = False, in_html: bool = True) -> bytes:
     """The window for a room, laid out like the one in a recording of AOL UK 7.0. Its owner can eject people.
-    ``visit`` comes back when it is closed."""
-    a, edge, sibling = fdo.atom, layout.EDGE, windows.START_SIBLING
+    ``visit`` comes back when it is closed. ``in_html``: with fonts and colors, which setup programs before 2027 do not know."""
+    a, sibling = fdo.atom, windows.START_SIBLING
+    rich = [a(windows.MAKE_HTML)] if in_html else []
     part = lambda name, action=b"": services.shown("chatroom", name, action=action)
     chosen = lambda token: fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, PEOPLE_TAG),
                                       a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
@@ -345,11 +388,11 @@ def room_window(name: str, visit: int, owner: bool = False) -> bytes:
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
         *layout.window("chatroom", name, 664, 345, ROOM_COLOR), a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
-        a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), *layout.place(5, 2, 468, 280),
+        a(windows.START_OBJECT, bytes([windows.VIEW])), *rich, a(windows.TAG, TEXT_TAG), a(FOLLOW, b"\1"), a(MOST_TEXT, b"\x60\0"), *layout.place(5, 2, 468, 256 if in_html else 280), *(_font_bar() if in_html else []),
         *part("options"), *part("help"),
         a(sibling, bytes([windows.LABEL]) + b"People Here - 1"), a(windows.TAG, COUNT_TAG), *layout.place(487, 32, 120, 14), a(windows.FONT, windows.SMALL_BOLD),
         *part("tab"), a(sibling, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), *layout.place(478, 79, 182, 181), a(windows.SELECT_ACTION, chosen(PICKED)),
-        a(sibling, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")),
+        a(sibling, bytes([windows.EDIT])), *rich, a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")),
         *layout.place(5, 290, 411, 24), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *part("send", send), a(windows.DEFAULT, b"\1"),
         *part("info", chosen(PICKED)), *part("ignore", chosen(IGNORE)), *(part("eject", chosen(EJECT)) if owner else []),
         *layout.text(layout.link("notifyaol", "Notify AOL"), 536, 322, 90, 18),
