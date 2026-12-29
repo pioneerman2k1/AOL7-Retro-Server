@@ -335,7 +335,13 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 
 ## Next
 - Rooms that anyone can enter are readable by the server: it could enter them as well.
-- Profiles and away messages are readable by the server.
+- Profiles are readable by the server.
+- An away message (field 4 of 2/4) stays on the sender's PC, and the server gets a general sentence of the same length. For 2/5 or 2/15 it
+  sends the reader's key to that PC (record `D`), which locks the message for them if they are on the member's Buddy List. The reader's
+  relay fills it into 2/6, tied to the number of the request. So nothing is locked for people who never look.
+- Who counts as a buddy: `buddies98.c`. AOL's requests 0x13/8 to 0x13/0A are recorded in `<name>.bud`, and the server's list can only take away
+  from that. The first time there is no record, and the server's list is believed.
+- AOL's automatic answer while away is a normal message with an empty field 4.
 - The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
   both kinds (2001 and today's); fetching them was tested apart from it.
 - This AOL has no file transfer between members (use mail) and no warnings, so the server has neither.

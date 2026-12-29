@@ -260,7 +260,7 @@ encryption, and ends when AOL is closed.
 
 Only port 5191 is encrypted. Do not open port 5190 to the internet.
 
-### Mail, instant messages and private rooms the server cannot read
+### Mail, messages and private rooms the server cannot read
 
 People set up this way also get encrypted mail, instant messages and private chat rooms, with nothing to click. The words are
 locked on the sender's computer and opened on the receiver's, and so are files attached to mail. Whoever runs the server
@@ -271,6 +271,11 @@ sees who writes to whom, when, and how much, but not the words, the files or the
 - **Private rooms.** A room opened with **Buddy Chat** is encrypted if the person who opened it is set up this way, and then only others who are
   can enter. The first line in the room says whether it is. The server still sees who is there, when somebody writes, the name of the room and
   the text of the invitation. Rooms that anyone can enter, such as the Lobby, are not encrypted.
+- **Away messages.** Only people on your Buddy List can read yours, and CleverKid cannot. Others see that you are away, and so
+  does the server, but not the words. Both of you need the newest `aol7patch.exe`. AOL also answers instant messages with your
+  away message: people who are not on your list get a general sentence instead. Your PC keeps its own record of whom you added, so
+  the server cannot add anybody. Buddies you added on another computer do not count on this one, unless you copy the folder `mailkeys`.
+  If a buddy's key changed, they can read it again once you have sent them a message and accepted the new key.
 - **Same version.** Fonts and colors in chat need the newest `aol7patch.exe`. With an older one people see and write plain text, and
   with the oldest, which encrypt only mail and instant messages, they cannot enter encrypted rooms.
 - **Keep a copy of your key.** It is made at the first sign-on and kept in the folder `mailkeys` in AOL's folder.
@@ -283,7 +288,7 @@ What it does not do:
 
 - Mail to an internet address (with an @) leaves readable. One mail cannot go to both members and the internet.
 - Somebody who receives a file could, together with the server's owner, swap it for others who got the same mail.
-- Chat rooms that anyone can enter, message boards, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
+- Chat rooms that anyone can enter, message boards, web pages, buddy lists and profiles are encrypted only on the way. The server can read them.
 - Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
 - Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
   not trust your life to it. A server changed by a dishonest owner could also show members a false window.

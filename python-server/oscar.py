@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import sealed
 from accounts import key
 
 FLAP = 0x2A
@@ -58,8 +59,13 @@ def read_names(data: bytes) -> list:
     return names
 
 
+LOCKED_AWAY = 5 + 8 + sealed.NAME_SIZE + sealed.PUBLIC_SIZE + sealed.AWAY_HEAD  # bytes of the relay's record around the text
 NOT_LOCKED = "<B>[Not encrypted]</B> "  # the relay (setup-tool/im98.c) shows nothing that lacks this
 LOCKED = "<B>(Encrypted)</B> Sign on with Start AOL on the computer where you set up AOL with encryption."
+
+
+FOR_BUDDIES = "<HTML>Away. Only people on this member's Buddy List can read the message, with the newest aol7patch.exe.</HTML>"
+PLAIN = b'text/x-aolrtf; charset="us-ascii"'
 
 
 def words(message: str) -> bytes:
@@ -235,6 +241,8 @@ class Session:
                 del self.hub.sessions[key(self.name)]
                 self.announce(online=False)
             self.started = self.ready = False
+            while self.instant and self.instant.asked:  # these wait for this member's away message
+                self.instant.asked.popitem()[1](None)
             self.flap(GOODBYE, b"")
             self.close()
 
@@ -333,9 +341,35 @@ class Session:
         other = self.reach(name)
         if not other:
             return self.snac(2, 1, struct.pack(">H", NOT_ONLINE), request)
-        kinds = (3, 4) if wanted == 3 else (1, 2)
-        parts = b"".join(tlv(k, other.profile[k]) for k in kinds if other.profile.get(k))
+        if wanted == 3 and other.profile.get(4):
+            return self.away_of(other, request)
+        parts = b"".join(tlv(k, other.profile[k]) for k in (1, 2) if wanted != 3 and other.profile.get(k))
         self.snac(2, 6, other.info() + parts, request)
+
+    def away_of(self, other, request: int):
+        """Show somebody's away message. If their relay keeps it, it has to lock it first."""
+        opens, kind, message = bool(self.instant and self.instant.aways), other.profile.get(3, PLAIN), other.profile[4]
+        if not (other.instant and other.instant.aways):
+            if opens:  # the relay shows nothing readable that lacks this
+                shown = message.decode("utf-16-be" if b"unicode" in kind.lower() else "latin-1", "replace")
+                kind, message = PLAIN, (NOT_LOCKED + shown).encode("latin-1", "xmlcharrefreplace")
+            return self.snac(2, 6, other.info() + tlv(3, kind) + tlv(4, message), request)
+
+        def done(locked: bytes | None):
+            if self.hub.sessions.get(key(self.name)) is not self:
+                return
+            if self.reach(other.name) is not other:
+                return self.snac(2, 1, struct.pack(">H", NOT_ONLINE), request)
+            if locked:
+                self.instant.give(locked)
+                size = len(locked) - LOCKED_AWAY
+                return self.snac(2, 6, other.info() + tlv(3, kind) + tlv(4, bytes(size)), request)
+            message = bytes(len(FOR_BUDDIES)) if opens else FOR_BUDDIES.encode()  # blank: the relay writes it itself
+            self.snac(2, 6, other.info() + tlv(3, PLAIN) + tlv(4, message), request)
+
+        if not opens:
+            return done(None)
+        other.instant.ask_away(struct.pack(">I", request) + bytes(4), key(self.name), self.instant.public(), done)
 
     # 3: who is online
 

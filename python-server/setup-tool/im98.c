@@ -10,6 +10,10 @@
  * name, for AOL also who that is, and then fields of type[2], size[2], data. The fields are
  * what gets locked. Frames may be cut anywhere between packets.
  *
+ * An away message (field 4 of 2/4) stays on this PC. The server gets a general sentence of the same size, and
+ * asks for the words, locked, when somebody wants to read them (mail98.c). They come in field 4 of 2/6, after
+ * who that is, and are filled in like those of a message.
+ *
  * Whatever does not fit this picture is blanked, never passed on readable.
  */
 #include <windows.h>
@@ -26,9 +30,16 @@
 /* What a message that was not locked must start with; 0xFF stands for the sizes. */
 static const BYTE OPEN[] = "\0\2\xFF\xFF\5\1\0\1\1\1\1\xFF\xFF\0\0\0\0<B>[Not encrypted]</B> ";
 static const char CLOSED[] = "[This message could not be unlocked.]";
+static const char OPEN_AWAY[] = "<B>[Not encrypted]</B> ";
+/* The first that fits is used. */
+static const char *const AWAY[] = {"I am away from my computer right now.", "I am away.", "Away", ""};
+static const char *const LOCKED_AWAY[] = {"[This away message could not be unlocked.]", "[Not unlocked]", ""};
+static const char *const FOR_BUDDIES[] = {"Away. Only people on this member's Buddy List can read the message.", "Away", ""};
 
 enum { START, NAME, ABOUT, FIELDS };
-enum { COPY, CHECK, BLANK };
+enum { COPY, CHECK, BLANK, SAY_LOCKED, SAY_BUDDIES };
+enum { OTHER, MESSAGE, PROFILE, LIST }; /* what a frame is */
+enum { AWAY_TYPE = 3, AWAY_TEXT = 4 };
 
 struct side {
     BOOL started, broken;
@@ -45,21 +56,29 @@ struct side {
     BOOL full;
     int how;
     size_t done;
+    /* an away message */
+    BOOL has_away, wide;  /* wide: two bytes for each letter */
+    char type[64];
+    size_t type_size;
+    BYTE *list;           /* a request about the Buddy List */
 };
 struct waiting { struct waiting *next; struct im im; };
 
 struct talk {
-    BOOL (*leaving)(void *owner, const struct im *im);
+    BOOL (*leaving)(void *owner, struct im *im);
+    void (*listed)(void *owner, BYTE type, const BYTE *data, size_t size);
     void *owner;
+    BYTE away[AWAY_ROOM];
+    size_t away_size;
     BYTE port[2];         /* AOL's end of the connection */
     struct side out, in;
     struct waiting *waiting; /* oldest first */
     BYTE kept[KEPT];
 };
 
-struct talk *talk_new(BOOL (*leaving)(void *owner, const struct im *im), void *owner) {
+struct talk *talk_new(BOOL (*leaving)(void *owner, struct im *im), void (*listed)(void *owner, BYTE type, const BYTE *data, size_t size), void *owner) {
     struct talk *t = calloc(1, sizeof *t);
-    if (t) t->leaving = leaving, t->owner = owner;
+    if (t) t->leaving = leaving, t->listed = listed, t->owner = owner;
     return t;
 }
 
@@ -73,6 +92,8 @@ static void forget(struct waiting **w) {
 void talk_end(struct talk *t) {
     if (!t) return;
     while (t->waiting) forget(&t->waiting);
+    free(t->out.list);
+    free(t->in.list);
     memset(t, 0, sizeof *t);
     free(t);
 }
@@ -87,6 +108,52 @@ BOOL talk_arrived(struct talk *t, const struct im *im) {
     *w = new;
     if (count == MAX_WAITING) forget(&t->waiting);
     return TRUE;
+}
+
+const BYTE *talk_away(const struct talk *t, size_t *size) {
+    *size = t->away_size;
+    return t->away_size ? t->away : NULL;
+}
+
+/* Byte "i" of a sentence that fills "size" bytes. */
+static BYTE sentence(const char *const *choice, size_t i, size_t size, BOOL wide) {
+    size_t length;
+    if (wide) {
+        if (!(i & 1)) return 0;
+        i /= 2, size /= 2;
+    }
+    while ((length = lstrlen(*choice)) > size) choice++;
+    return i < length ? (*choice)[i] : ' ';
+}
+
+BOOL im_automatic(const struct im *im) {
+    size_t at, size;
+    for (at = 0; at + 4 <= im->size; at += 4 + size) {
+        size = im->text[at + 2] << 8 | im->text[at + 3];
+        if (!im->text[at] && im->text[at + 1] == 4) return TRUE;
+    }
+    return FALSE;
+}
+
+void im_hide(struct im *im) {
+    size_t at, size, part, length, i, end;
+    BOOL wide;
+    for (at = 0; at + 4 <= im->size; at = end) {
+        size = im->text[at + 2] << 8 | im->text[at + 3];
+        end = at + 4 + size;
+        if (end > im->size) end = im->size;
+        if (im->text[at] || (im->text[at + 1] != 2 && im->text[at + 1] != 4)) {
+            for (i = at + 4; i < end; i++) im->text[i] = 0;
+            continue;
+        }
+        if (im->text[at + 1] == 4) continue;
+        for (part = at + 4; part + 4 <= end; part += 4 + length) { /* kind[2], size[2]; the words have kind 1, and their alphabet[4] first */
+            length = im->text[part + 2] << 8 | im->text[part + 3];
+            if (im->text[part] != 1) continue;
+            wide = part + 6 <= end && im->text[part + 5] == 2;
+            for (i = 4; i < length && part + 4 + i < end; i++) im->text[part + 4 + i] = sentence(AWAY, i - 4, length - 4, wide);
+        }
+    }
 }
 
 /* The fields of a message for AOL start here: decide what to put in them. */
@@ -147,10 +214,76 @@ static void take_out(struct side *s, BYTE *b) {
     if (!s->left) s->field_at = 0;
 }
 
-static void message_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol) {
+/* The next byte of a row of fields. TRUE if it belongs to what is in one, not to its head. */
+static BOOL in_field(struct side *s, BYTE b) {
+    if (s->field_at < 4) {
+        s->field[s->field_at++] = b;
+        if (s->field_at < 4) return FALSE;
+        s->left = s->field[2] << 8 | s->field[3];
+        s->done = 0;
+        if (s->field[1] == AWAY_TYPE) s->type_size = 0, s->wide = FALSE;
+        if (!s->left) s->field_at = 0;
+        return FALSE;
+    }
+    if (!--s->left) s->field_at = 0;
+    return TRUE;
+}
+
+static BOOL is_field(const struct side *s, BYTE kind) { return !s->field[0] && s->field[1] == kind; }
+
+/* What letters an away message uses: "...; charset=unicode-2-0" has two bytes for each. */
+static void type_byte(struct side *s, BYTE b) {
+    static const char WIDE[] = "unicode";
+    if (s->type_size < sizeof s->type) s->type[s->type_size++] = b >= 'A' && b <= 'Z' ? b + 32 : b;
+    if (s->type_size >= sizeof WIDE - 1 && !memcmp(s->type + s->type_size - (sizeof WIDE - 1), WIDE, sizeof WIDE - 1)) s->wide = TRUE;
+}
+
+/* One byte of 2/4, on its way to the server. */
+static void away_leaving(struct side *s, BYTE *b) {
+    BOOL inside = in_field(s, *b);
+    if (is_field(s, AWAY_TEXT) && !s->has_away && (inside || !s->field_at || s->field_at == 4)) s->has_away = TRUE, s->im.size = 0;
+    if (!inside) return;
+    if (is_field(s, AWAY_TYPE)) type_byte(s, *b);
+    else if (is_field(s, AWAY_TEXT)) {
+        if (s->im.size < AWAY_ROOM) s->im.text[s->im.size++] = *b;
+        *b = sentence(AWAY, s->done++, s->field[2] << 8 | s->field[3], s->wide);
+    }
+}
+
+/* One byte of the fields of 2/6, on its way to AOL. */
+static void away_arriving(struct talk *t, struct side *s, BYTE *b) {
+    struct waiting **w;
+    size_t size, i;
+    BOOL inside = in_field(s, *b);
+    if (inside && is_field(s, AWAY_TYPE)) type_byte(s, *b);
+    if (!inside || !is_field(s, AWAY_TEXT)) return;
+    size = s->field[2] << 8 | s->field[3], i = s->done++;
+    if (!i) {
+        s->how = *b ? CHECK : SAY_BUDDIES;
+        for (w = &t->waiting; *w; w = &(*w)->next) /* one without words could not be opened */
+            if (!memcmp((*w)->im.cookie, s->im.cookie, 8) && !lstrcmp((*w)->im.name, s->im.name)
+                && (!(*w)->im.size || !memcmp((*w)->im.channel, AWAY_CHANNEL, 2))) {
+                s->how = (*w)->im.size == size ? COPY : SAY_LOCKED;
+                s->im = (*w)->im;
+                forget(w);
+                break;
+            }
+    }
+    if (s->how == CHECK && i < sizeof OPEN_AWAY - 1 && OPEN_AWAY[i] != *b) s->how = BLANK;
+    if (s->how == COPY) *b = s->im.text[i];
+    else if (s->how == SAY_LOCKED) *b = sentence(LOCKED_AWAY, i, size, s->wide);
+    else if (s->how == SAY_BUDDIES) *b = sentence(FOR_BUDDIES, i, size, s->wide);
+    else if (s->how == BLANK) *b = ' ';
+}
+
+static void message_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol, BOOL profile) {
     DWORD i = s->at - 17; /* "at" already counts this byte */
     switch (s->part) {
     case START:
+        if (profile) { /* it starts with the name */
+            memcpy(s->im.cookie, s->head + 12, 4);
+            i = 10;
+        }
         if (i < 8) s->im.cookie[i] = *b;
         else if (i < 10) s->im.channel[i - 8] = *b;
         else s->left = *b, s->part = *b ? NAME : ABOUT, s->field_at = 0, s->about = -1;
@@ -171,17 +304,27 @@ static void message_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol)
         }
         break;
     case FIELDS:
-        if (from_aol) take_out(s, b);
+        if (profile) away_arriving(t, s, b);
+        else if (from_aol) take_out(s, b);
         else put_back(s, b);
     }
     if (s->part == ABOUT && !s->left && (from_aol || (!s->field_at && !s->about))) {
         s->part = FIELDS, s->field_at = 0, s->done = 0;
-        if (!from_aol) arriving(t, s);
+        if (!from_aol && !profile) arriving(t, s);
     }
 }
 
+static int kind_of(const BYTE *head, BOOL from_aol) { /* family[2], type[2] */
+    if (head[0] || head[2]) return OTHER;
+    if (head[1] == 4 && head[3] == (from_aol ? 6 : 7)) return MESSAGE;
+    if (head[1] == 2 && head[3] == (from_aol ? 4 : 6)) return PROFILE;
+    if (head[1] == 0x13 && (from_aol ? head[3] >= 8 && head[3] <= 10 : head[3] == 6)) return LIST;
+    return OTHER;
+}
+
 static BOOL stream_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol) {
-    BOOL message, ok = TRUE;
+    BOOL ok = TRUE;
+    int kind;
     if (s->broken) { *b = 0; return TRUE; }
     if (s->at < 16) s->head[s->at] = *b;
     s->at++;
@@ -190,13 +333,32 @@ static BOOL stream_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol) 
         s->size = 6 + (s->head[4] << 8 | s->head[5]);
         memset(s->head + 6, 0, 10);
         memset(&s->im, 0, sizeof s->im);
-        s->part = START, s->full = FALSE, s->done = 0, s->left = 0;
+        s->part = START, s->full = FALSE, s->done = 0, s->left = 0, s->field_at = 0;
+        s->has_away = s->wide = FALSE, s->type_size = 0;
+        free(s->list);
+        s->list = NULL;
     }
-    message = s->at > 6 && s->head[1] == 2 && !memcmp(s->head + 6, from_aol ? "\0\4\0\6" : "\0\4\0\7", 4);
-    if (message && s->at > 16) message_byte(t, s, b, from_aol);
+    kind = s->at >= 10 && s->head[1] == 2 ? kind_of(s->head + 6, from_aol) : OTHER;
+    if (s->at > 16) {
+        if (kind == MESSAGE || (kind == PROFILE && !from_aol)) message_byte(t, s, b, from_aol, kind == PROFILE);
+        else if (kind == PROFILE) away_leaving(s, b);
+        else if (kind == LIST) {
+            if (s->at == 17) s->list = malloc(s->size - 16);
+            if (s->list) s->list[s->at - 17] = *b;
+        }
+    }
     if (s->at >= 6 && s->at == s->size) {
         s->at = 0;
-        if (message && from_aol && s->part == FIELDS && !s->full) ok = t->leaving(t->owner, &s->im);
+        if (kind == PROFILE && from_aol && s->has_away) {
+            memcpy(t->away, s->im.text, s->im.size);
+            t->away_size = s->im.size;
+        }
+        if (kind == LIST && s->list) {
+            t->listed(t->owner, s->head[9], s->list, s->size - 16);
+            free(s->list);
+            s->list = NULL;
+        }
+        if (kind == MESSAGE && from_aol && s->part == FIELDS && !s->full) ok = t->leaving(t->owner, &s->im);
     }
     return ok;
 }
@@ -246,6 +408,10 @@ static BOOL one_packet(struct talk *t, BYTE *ip, size_t size, BOOL from_aol, BOO
     if (tcp[13] & SYN) {
         if (from_aol && (memcmp(t->port, port, 2) || !s->started || s->expected != number + 1)) { /* a new connection */
             memcpy(t->port, port, 2);
+            free(t->in.list);
+            free(s->list);
+            memset(t->away, 0, sizeof t->away);
+            t->away_size = 0;
             memset(&t->in, 0, sizeof t->in);
             memset(s, 0, sizeof *s);
         }

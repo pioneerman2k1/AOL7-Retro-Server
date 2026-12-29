@@ -14,10 +14,12 @@
  *                     A the locked name of its file, before M       F more bytes of the file, locked       G its tag
  *                     I cookie[8], name[32], head, box, text: the instant message that follows
  *                     Y cookie[8], why the instant message that follows cannot be sent
- *                     V this relay can lock chat rooms. 1: and knows lines with fonts and colors (styled98.c)
+ *                     V this relay can lock chat rooms. 1: and knows lines with fonts and colors (styled98.c). Another 1: and away messages
+ *                     D cookie[8], name[32], then head, box, text: my away message, for them. Or nothing: it is not for them
  *                     R room[8], head, count, (name[32], box)..., text: the line of a private room that follows
  *                     W why the line that follows cannot be sent
  *   from the server:  H nothing: a sign of life every 30 seconds
+ *                     D cookie[8], name[32], their public key: this person wants to read my away message
  *                     N my screen name   K for each name asked: 0 nobody, 1 no key, 2 and the key
  *                     S number[4], head, box                        B number[4], sender's public key, text
  *                     A number[4], the locked name of its file      F number[4], tag: the file that follows
@@ -29,12 +31,16 @@
  *
  * How instant messages are found in AOL's traffic: im98.c.
  *
+ * An away message is kept on this PC. When somebody wants to read it, the server asks, and gets it locked for them
+ * if they are on this member's Buddy List (buddies98.c). For them it then arrives like an instant message.
+ *
  * Private chat rooms: the server only says that a room begins, and whether it is to be locked. The words that tell
  * the member so are written here, and a line leaves readable only once the window says that the room is not encrypted.
  * Every line is locked for each person in the list that the window shows.
  *
  * The folder "mailkeys" in AOL's folder holds, for each member who signs on here:
  *   <name>.key  the secret (SEED_SIZE bytes). Without it, mail that was received cannot be read.
+ *   <name>.bud  who is on the Buddy List, as far as they were added on this PC
  *   <name>.who  the keys of others as first seen, (name[32], SHA-256)...
  *   codes.txt   the same as short codes, to compare by phone
  */
@@ -47,6 +53,7 @@
 #include "seal.h"
 #include "unpack.h"
 #include "im98.h"
+#include "buddies98.h"
 #include "mail98.h"
 #include "styled98.h"
 
@@ -121,6 +128,7 @@ struct mail {
     BYTE body_sender[32];
     char sender[NAME_ROOM];
     struct talk *talk;
+    struct buddies buddies;
     /* the chat room */
     BOOL locked_room, styled; /* its window has fonts and colors */
     BYTE room[8];
@@ -263,11 +271,14 @@ static BOOL signed_on(struct mail *m, const BYTE *name, size_t size) {
     char path[MAX_PATH + 64], who[NAME_ROOM];
     int i;
     fold(who, name, size);
-    if (m->has_key && !lstrcmp(who, m->name)) return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1", 1);
+    if (m->has_key && !lstrcmp(who, m->name)) return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1\1", 2);
     m->has_key = FALSE;
+    memset(&m->buddies, 0, sizeof m->buddies);
     m->known_count = 0;
     lstrcpy(m->name, who);
     if (!plain_name(who)) return TRUE;
+    key_path(m, path, who, ".bud");
+    buddies_open(&m->buddies, path);
     key_path(m, path, who, ".key");
     if (GetFileAttributes(path) == 0xFFFFFFFF) {
         ptls_minicrypto_random_bytes(m->me.seed, SEED_SIZE);
@@ -285,7 +296,7 @@ static BOOL signed_on(struct mail *m, const BYTE *name, size_t size) {
     m->known_count = read_file(path, m->known, sizeof m->known) / sizeof *m->known;
     for (i = 0; i < m->known_count; i++) m->known[i].name[NAME_ROOM - 1] = 0; /* the file may be damaged */
     write_codes(m);
-    return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1", 1);
+    return record(m, 'P', m->me.open, PUBLIC_SIZE) && record(m, 'V', (const BYTE *)"\1\1", 2);
 }
 
 /* ---- mail that AOL sends ---- */
@@ -414,13 +425,14 @@ static BOOL ask_keys(struct mail *m, const char people[][NAME_ROOM], int count) 
     return ok && m->answered;
 }
 
-/* TRUE if this is the key we know for this person, or the first one. */
-static BOOL trust(struct mail *m, const char *name, const BYTE key[PUBLIC_SIZE]) {
+/* TRUE if this is the key we know for this person, or the first one. "quiet": do not ask about another one. */
+static BOOL trusted(struct mail *m, const char *name, const BYTE key[PUBLIC_SIZE], BOOL quiet) {
     char text[600], old[40], new[40];
     BYTE digest[32];
     struct known *k;
     digest_of(key, digest);
     if ((k = find_known(m, name)) && !memcmp(k->digest, digest, 32)) return TRUE;
+    if (k && quiet) return FALSE;
     if (k) {
         code_of(k->digest, old);
         code_of(digest, new);
@@ -432,6 +444,8 @@ static BOOL trust(struct mail *m, const char *name, const BYTE key[PUBLIC_SIZE])
     remember(m, name, digest);
     return TRUE;
 }
+
+static BOOL trust(struct mail *m, const char *name, const BYTE key[PUBLIC_SIZE]) { return trusted(m, name, key, FALSE); }
 
 /* The mail is complete: lock it and give it to the server, or say why not. FALSE if the connection failed. */
 static BOOL finish_draft(struct mail *m) {
@@ -650,16 +664,61 @@ static void im_label(char label[SUBJECT_ROOM + 1], const BYTE cookie[8], const B
     memcpy(label + 6, cookie, 8);
 }
 
+#define LOCKED_IM (8 + NAME_ROOM + HEAD_SIZE + BOX_SIZE + TAG_SIZE) /* and its text */
+
+/* cookie[8], name[32], head, box, text. FALSE if it cannot be locked for this key. */
+static BOOL lock_im(struct mail *m, const struct im *im, const BYTE key[PUBLIC_SIZE], BYTE *out) {
+    BYTE message_key[32], *head = out + 8 + NAME_ROOM, *box = head + HEAD_SIZE;
+    char label[SUBJECT_ROOM + 1];
+    BOOL ok;
+    memcpy(out, im->cookie, 8);
+    memcpy(out + 8, im->name, NAME_ROOM);
+    im_label(label, im->cookie, im->channel);
+    seal_message(&m->me, label, im->text, im->size, message_key, head, box + BOX_SIZE);
+    ok = seal_box(&m->me, key, head, message_key, box);
+    ptls_clear_memory(message_key, 32);
+    return ok;
+}
+
+static void listed(void *owner, BYTE type, const BYTE *data, size_t size) { buddies_list(&((struct mail *)owner)->buddies, type, data, size); }
+
+/* Somebody wants to read this member's away message: cookie[8], name[32], their key. The member is not there, so nothing
+ * is asked on the screen: a person whose key has changed does not get it before a message to them was sent. */
+static BOOL away_asked(struct mail *m, const BYTE *data, size_t size) {
+    static BYTE out[LOCKED_IM + AWAY_ROOM];
+    static struct im im;
+    const BYTE *key = data + 8 + NAME_ROOM, *text;
+    BOOL ok;
+    if (size != 8 + NAME_ROOM + PUBLIC_SIZE) return FALSE;
+    memset(&im, 0, sizeof im);
+    memcpy(im.cookie, data, 8);
+    memcpy(im.channel, AWAY_CHANNEL, 2);
+    fold(im.name, data + 8, NAME_ROOM);
+    text = talk_away(m->talk, &im.size);
+    ok = m->has_key && text && *im.name && !memcmp(im.cookie + 4, "\0\0\0", 4);
+    if (ok) ok = lstrcmp(im.name, m->name) ? buddies_has(&m->buddies, im.name) && trusted(m, im.name, key, TRUE)
+                                           : !memcmp(key, m->me.open, PUBLIC_SIZE);
+    if (ok) memcpy(im.text, text, im.size);
+    ok = ok && lock_im(m, &im, key, out);
+    if (!ok) {
+        memcpy(out, im.cookie, 8);
+        memcpy(out + 8, im.name, NAME_ROOM);
+    }
+    ok = record(m, 'D', out, ok ? LOCKED_IM + im.size : 8 + NAME_ROOM);
+    ptls_clear_memory(&im, sizeof im);
+    return ok;
+}
+
 /* AOL sends one: give it to the server locked, or say why not. FALSE if the connection failed. */
-static BOOL im_leaving(void *owner, const struct im *im) {
-    static BYTE out[8 + NAME_ROOM + HEAD_SIZE + BOX_SIZE + IM_ROOM + TAG_SIZE];
+static BOOL im_leaving(void *owner, struct im *im) {
+    static BYTE out[LOCKED_IM + IM_ROOM];
     static char reason[300];
     struct mail *m = owner;
-    BYTE message_key[32], *head = out + 8 + NAME_ROOM, *box = head + HEAD_SIZE;
-    const BYTE *answer;
-    char label[SUBJECT_ROOM + 1], person[1][NAME_ROOM];
+    const BYTE *answer = NULL;
+    char person[1][NAME_ROOM];
     const char *problem = NULL;
     memcpy(person[0], im->name, NAME_ROOM);
+    if (im_automatic(im) && !buddies_has(&m->buddies, im->name)) im_hide(im); /* the away message, sent by AOL itself */
     if (!m->has_key) problem = "Your key could not be read or saved, so the message could not be encrypted.";
     else {
         if (!ask_keys(m, person, 1)) return FALSE;
@@ -677,15 +736,9 @@ static BOOL im_leaving(void *owner, const struct im *im) {
             problem = reason;
         }
     }
+    if (!problem && !lock_im(m, im, answer, out)) problem = "The message could not be encrypted.";
+    if (!problem) return record(m, 'I', out, LOCKED_IM + im->size);
     memcpy(out, im->cookie, 8);
-    if (!problem) {
-        memcpy(out + 8, im->name, NAME_ROOM);
-        im_label(label, im->cookie, im->channel);
-        seal_message(&m->me, label, im->text, im->size, message_key, head, box + BOX_SIZE);
-        if (!seal_box(&m->me, answer, head, message_key, box)) problem = "The message could not be encrypted.";
-        ptls_clear_memory(message_key, 32);
-    }
-    if (!problem) return record(m, 'I', out, 8 + NAME_ROOM + HEAD_SIZE + BOX_SIZE + im->size + TAG_SIZE);
     lstrcpy((char *)out + 8, problem);
     return record(m, 'Y', out, 8 + lstrlen(problem));
 }
@@ -1212,6 +1265,7 @@ BOOL mail_from_server(void *mail, const BYTE *data, size_t size) {
         case 'A': ok = got_file_name(m, p + 5, length); break;
         case 'F': ok = got_file(m, p + 5, length); break;
         case 'I': ok = got_im(m, p + 5, length); break;
+        case 'D': ok = away_asked(m, p + 5, length); break;
         case 'L': ok = got_line(m, p + 5, length); break;
         case 'K':
             empty(&m->answer);
@@ -1249,7 +1303,7 @@ BOOL mail_lost(struct mail *m) {
 struct mail *mail_new(struct secure *link, const char *folder, BOOL (*send)(void *owner, const BYTE *data, size_t size), void *owner) {
     struct mail *m = calloc(1, sizeof *m);
     if (!m) return NULL;
-    if (!(m->talk = talk_new(im_leaving, m))) {
+    if (!(m->talk = talk_new(im_leaving, listed, m))) {
         free(m);
         return NULL;
     }

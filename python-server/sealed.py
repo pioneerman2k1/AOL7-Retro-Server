@@ -8,8 +8,9 @@ PROTOCOL = "aol7-private"  # offered during the TLS handshake
 AOL = b"\0"  # AOL's own traffic
 KEY, ASK, MESSAGE, REFUSE = b"P", b"Q", b"M", b"X"  # from the relay
 INSTANT, NOT_INSTANT = b"I", b"Y"  # both ways; from the relay
+AWAY = b"D"  # to the relay: who wants to read the away message; from it: the message locked for them, or that it is not for them
 OUTSIDE = b"O"  # from the relay, in place of MESSAGE: subject, name of the file and text of a mail to the internet, readable
-ROOMS, LINE, NO_LINE = b"V", b"R", b"W"  # from the relay: it can lock chat rooms, and with a 1 knows styled lines; a line, or why there is none
+ROOMS, LINE, NO_LINE = b"V", b"R", b"W"  # from the relay: it can lock chat rooms, and with a 1 knows styled lines, and with another 1 keeps the away message on the PC; a line, or why there is none
 HEARD = b"L"  # to the relay: a line, just before the frame in which its words are marked
 NAME, KEYS, HEAD, TEXT = b"N", b"K", b"S", b"B"     # to the relay
 FILE_NAME, FILE, FILE_TAG = b"A", b"F", b"G"  # an attached file: FILE_NAME both ways, FILE from the relay is bytes, to it the tag
@@ -19,6 +20,8 @@ BEAT = 30
 PUBLIC_SIZE, HEAD_SIZE, BOX_SIZE, NAME_SIZE, TAG_SIZE = 1216, 281, 1168, 32, 16
 ROOM_SIZE, LINE_SIZE = 8, 256 + 16  # the number of a room; a locked line
 FILE_NAME_SIZE, FILE_TAG_SIZE = 128 + 16, 32
+AWAY_HEAD = HEAD_SIZE + BOX_SIZE + TAG_SIZE  # before the text of an away message, and after it
+MAX_ASKED = 100
 MAX_PEOPLE = 51
 MAX_RECORD = 512 * 1024
 PIECE = 128  # bytes of text per mark; at least the size of a mark
@@ -50,8 +53,11 @@ class Instant:
     """The instant messages of one connection whose relay locks them. Each comes just before the frame it belongs to,
     in which the words are blank."""
 
-    def __init__(self, give, tell):
+    def __init__(self, give, tell, public=lambda: b""):
         self.give = give  # called with a record for the relay
+        self.public = public  # this member's public key
+        self.aways = False  # whether the relay keeps this member's away message on the PC
+        self.asked = {}  # (number of the request, key of who asked for the away message) -> called with a record for them, or None
         self.tell = tell  # called with the reason a message could not be sent
         self.waiting = {}  # cookie -> (receiver, the record for them) or the reason
 
@@ -68,6 +74,24 @@ class Instant:
         name = data[8:8 + NAME_SIZE].rstrip(b"\0").decode("latin-1")
         sender = sender.encode("latin-1", "replace")[:NAME_SIZE - 1].ljust(NAME_SIZE, b"\0")
         self.add(data[:8], (name, record(INSTANT, data[:8] + sender + public + rest)))
+
+
+    def ask_away(self, cookie: bytes, reader: str, public: bytes, done):
+        """Ask the relay for the away message, locked for ``reader``. ``done`` gets the record for the reader's relay, or None."""
+        if len(self.asked) >= MAX_ASKED or not public:
+            return done(None)
+        self.asked[cookie, reader] = done
+        self.give(record(AWAY, cookie + reader.encode("latin-1", "replace")[:NAME_SIZE - 1].ljust(NAME_SIZE, b"\0") + public))
+
+    def away(self, data: bytes, sender: str, public: bytes):
+        """The relay's answer: cookie[8], reader[32], and if it is for them: head, box, text."""
+        name, rest = data[8:8 + NAME_SIZE].rstrip(b"\0").decode("latin-1"), data[8 + NAME_SIZE:]
+        if rest and (len(rest) <= AWAY_HEAD or not public):
+            raise ValueError("incomplete away message")
+        done = self.asked.pop((data[:8], name), None)
+        if done:
+            sender = sender.encode("latin-1", "replace")[:NAME_SIZE - 1].ljust(NAME_SIZE, b"\0")
+            done(record(INSTANT, data[:8] + sender + public + rest) if rest else None)
 
 
 class Outside:

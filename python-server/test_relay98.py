@@ -73,7 +73,7 @@ class Relay:
         (folder / "main.c").write_text(MAIN)
         libs, cifra = TOOL / "libs" / "picotls", TOOL / "libs" / "picotls" / "deps" / "cifra" / "src"
         includes = (TOOL / "libc98", TOOL, libs / "include", cifra, libs / "deps" / "micro-ecc", TOOL / "libs" / "mlkem-native" / "mlkem")
-        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "styled98", "seal", "unpack")]
+        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "buddies98", "styled98", "seal", "unpack")]
         subprocess.run([CLANG, "--target=i686-pc-windows-msvc", "-march=pentium", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
                         "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST", "-DSILENCE=4",
                         "-D__thread=", "-DPTLS_HAVE_LOG=0", "-DPTLS_MINICRYPTO_HAVE_X25519MLKEM768=1", "-DuECC_PLATFORM=uECC_arch_other",
@@ -656,8 +656,8 @@ class LockedMailTests(unittest.TestCase):
                     cookie = b"%08d" % i
                     ann.say("Bob Bee", im(text), cookie)
                     self.assertEqual(bob.hears(), ("Ann", im(text)))
-                    bob.say("a n N", im(text + " noon?") + oscar.tlv(4, b""), cookie)  # an away message's answer has field 4
-                    self.assertEqual(ann.hears(), ("Bob Bee", im(text + " noon?") + oscar.tlv(4, b"")))
+                    bob.say("a n N", im(text + " noon?"), cookie)
+                    self.assertEqual(ann.hears(), ("Bob Bee", im(text + " noon?")))
                 self.assertEqual(len(seen), 8)
                 self.assertFalse(any(b"noon" in data for data in seen))
                 ann.aol.s.close()
@@ -894,6 +894,177 @@ class LockedMailTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertIn(b"(Encrypted)", b"".join(got))
         self.assertNotIn(b"private", b"".join(got))
+
+    def buddy_lists(self):
+        """Forget what the PCs know about Buddy Lists. Ann has Bob on hers, put there by the server."""
+        for relay in self.relays:
+            for path in (relay.folder / "mailkeys").glob("*.bud"):
+                path.unlink()
+        self.server.hub.lists["ann"] = {(1, 0): ["Buddies", oscar.GROUP, b""], (1, 1): ["Bob Bee", oscar.BUDDY, b""], (1, 2): ["CleverKid", oscar.BUDDY, b""]}
+
+    def go_away(self, buddy, text, kind=oscar.PLAIN):
+        session = self.server.hub.sessions[buddy.key]
+        session.profile.clear()
+        fields = oscar.tlv(3, kind) + oscar.tlv(4, text)
+        buddy.request(2, 4, fields)
+        for _ in range(100):
+            if session.profile.get(4) is not None:
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(session.profile[4]), len(text))
+        return session.profile[4]
+
+    def reads(self, buddy, name) -> bytes:
+        """The away message this member sees."""
+        buddy.request(2, 5, b"\0\3" + oscar.text(name))
+        data = buddy.next(2, 6)
+        i = 1 + data[0]
+        fields, found = oscar.read_tlvs(data[i + 4:]), {}
+        for number, (kind, value) in enumerate(fields):
+            if number >= int.from_bytes(data[i + 2:i + 4], "big"):
+                found[kind] = value
+        return found[4]
+
+    def aways(self, pieces=(536, 536)):
+        self.buddy_lists()
+        ann, bob = self.talkers(pieces)
+        ann.key, bob.key = "ann", "bobbee"
+        ann.request(0x13, 4)
+        ann.next(0x13, 6)
+        for buddy in (ann, bob):
+            for _ in range(100):
+                if self.server.hub.sessions[buddy.key].ready and self.server.hub.sessions[buddy.key].instant.aways:
+                    break
+                time.sleep(0.05)
+        return ann, bob
+
+    def add(self, buddy, number, name, kind=8):
+        row = len(name).to_bytes(2, "big") + name.encode() + b"\0\1" + number.to_bytes(2, "big") + bytes(4)
+        buddy.request(0x13, kind, row)
+        buddy.next(0x13, 0x0E)
+
+    def test_away_message_is_for_buddies(self):
+        for pieces in ((536, 1400), (1, 7), (37, 536)):
+            with self.subTest(pieces=pieces):
+                ann, bob = self.aways(pieces)
+                for text, kind in ((b"<HTML>gone to the <B>secret</B> cabin until noon</HTML>", oscar.PLAIN), (b"secret " * min(580, 30 * min(pieces)), oscar.PLAIN),
+                                   ("<HTML>secret \u263a cabin</HTML>".encode("utf-16-be"), b'text/x-aolrtf; charset="unicode-2-0"'), (b"x", oscar.PLAIN)):
+                    stored = self.go_away(ann, text, kind)
+                    self.assertNotEqual(stored, text)
+                    self.assertNotIn(b"secret", stored.replace(b"\0", b""))
+                    self.assertEqual(self.reads(bob, "Ann"), text)
+                    self.assertEqual(self.reads(ann, "Ann"), text)  # one's own
+                self.assertIn(b"I am away from my computer", self.go_away(ann, b"y" * 200))
+                self.add(ann, 1, "Bob Bee", 0x0A)
+                self.assertNotIn(b"yy", shown := self.reads(bob, "Ann"))
+                self.assertIn(b"Only people on this member's Buddy List", shown)
+                self.add(ann, 7, "bobBEE")
+                self.assertEqual(self.reads(bob, "Ann"), b"y" * 200)
+                self.assertEqual(self.go_away(ann, b""), b"")
+                ann.aol.s.close()
+                bob.aol.s.close()
+                time.sleep(0.3)
+
+    def test_away_message_of_somebody_who_has_not_added_the_reader(self):
+        ann, bob = self.aways()
+        bob.request(0x13, 4)
+        bob.next(0x13, 6)
+        self.go_away(bob, b"a secret for nobody")
+        self.assertIn(b"Only people on this member's Buddy List", self.reads(ann, "Bob Bee"))
+
+    def test_server_that_writes_into_the_buddy_list(self):
+        ann, bob = self.aways()
+        rows = self.server.hub.lists["ann"]
+        rows[1, 1][0] = "Cat"
+        ann.aol.s.close()
+        time.sleep(0.3)
+        ann = Buddy(self.join(self.relays[0], "Ann", False))  # AOL gets the changed list
+        ann.key = "ann"
+        rows = self.server.hub.lists["ann"]
+        rows[1, 1], rows[1, 5] = ["Bob Bee", oscar.BUDDY, b""], ["Dan", oscar.BUDDY, b""]
+        ann.request(0x13, 4)
+        self.assertIn(b"Dan", ann.next(0x13, 6))
+        self.go_away(ann, b"a secret for Bob")
+        instant, answers = self.server.hub.sessions["ann"].instant, []
+        for name in ("dan", "cat", "cleverkid", "bobbee"):
+            instant.ask_away(b"\0\0\0\1" + bytes(4), name, self.post.get_key("Bob Bee"), answers.append)
+        for _ in range(100):
+            if len(answers) == 4:
+                break
+            time.sleep(0.05)
+        self.assertEqual([bool(answer) for answer in answers], [False, False, False, True])
+        self.assertEqual(self.reads(bob, "Ann"), b"a secret for Bob")
+
+        wrong = bytes([self.post.get_key("Bob Bee")[0] ^ 1]) + self.post.get_key("Bob Bee")[1:]
+        instant.ask_away(b"\0\0\0\2" + bytes(4), "bobbee", wrong, answers.append)  # a key that is not Bob's
+        for _ in range(100):
+            if len(answers) == 5:
+                break
+            time.sleep(0.05)
+        self.assertIsNone(answers[4])
+
+    def test_away_message_that_was_exchanged(self):
+        ann, bob = self.aways()
+        self.go_away(ann, b"the real words, which are long enough for the whole notice")
+        target, give = self.server.hub.sessions["bobbee"], None
+        give = target.instant.give
+        records = []
+        target.instant.give = lambda record: (records.append(record), give(record[:-1] + bytes([record[-1] ^ 1])))
+        shown = self.reads(bob, "Ann")
+        self.assertIn(b"could not be unlocked", shown)
+        self.assertNotIn(b"real", shown)
+        target.instant.give = lambda record: give(records[0])  # the answer to an earlier request
+        bob.request(1, 0x0E)
+        target.instant.give = give
+        handler = target.away_of
+        for made_up, seen in ((b"Ann says hello", False), (b"<B>[Not encrypted}</B> hello", False), (b"<B>[Not encrypted]</B> hello", True)):
+            target.away_of = lambda other, request: target.snac(2, 6, other.info() + oscar.tlv(3, oscar.PLAIN) + oscar.tlv(4, made_up), request)
+            self.assertEqual(b"hello" in self.reads(bob, "Ann"), seen)
+        target.away_of = handler
+        self.assertEqual(self.reads(bob, "Ann"), b"the real words, which are long enough for the whole notice")
+
+    def test_automatic_answer_is_for_buddies_too(self):
+        ann, bob = self.aways()
+        answer = im("<HTML>at the secret cabin until noon today</HTML>") + oscar.tlv(4, b"")
+        ann.say("Bob Bee", answer)
+        self.assertEqual(bob.hears()[1], answer)
+        bob.say("Ann", answer)  # Bob has not added Ann
+        shown = ann.hears()[1]
+        self.assertEqual(len(shown), len(answer))
+        self.assertNotIn(b"secret", shown)
+        self.assertIn(b"I am away from my computer", shown)
+        bob.say("Ann", im("not automatic, no secret"))
+        self.assertEqual(ann.hears()[1], im("not automatic, no secret"))
+
+    def test_away_messages_with_other_programs(self):
+        ann, bob = self.aways()
+        hub = self.server.hub
+        self.go_away(ann, b"a secret, a secret, a secret")
+        dan, got = self.without_relay("Dan")
+        dan.on_02_05(b"\0\3" + oscar.text("Ann"), 5)
+        self.assertIn(b"Only people on this member's Buddy List", got[-1])
+        dan.profile = {3: oscar.PLAIN, 4: b"readable"}
+        self.assertEqual(self.reads(bob, "Dan"), b"<B>[Not encrypted]</B> readable")
+        dan.profile = {3: b"charset=unicode-2-0", 4: "h\u263a".encode("utf-16-be")}
+        self.assertEqual(self.reads(bob, "Dan"), b"<B>[Not encrypted]</B> h&#9786;")
+        hub.sessions["bobbee"].instant.aways = False  # an older setup program
+        sent, snac = [], hub.sessions["bobbee"].snac
+        hub.sessions["bobbee"].snac = lambda family, kind, data=b"", request=0: (sent.append(data), snac(family, kind, data, request))
+        self.assertNotIn(b"secret", self.reads(bob, "Ann"))
+        self.assertIn(b"Only people on this member's Buddy List", sent[-1])
+
+    def test_nobody_waits_for_somebody_who_left(self):
+        ann, bob = self.aways()
+        self.go_away(ann, b"a secret")
+        session = self.server.hub.sessions["ann"]
+        session.instant.give = lambda record: None  # the PC does not answer
+        bob.request(2, 5, b"\0\3" + oscar.text("Ann"))
+        for _ in range(100):
+            if session.instant.asked:
+                break
+            time.sleep(0.05)
+        session.leave()
+        self.assertEqual(bob.next(2, 1), b"\0\4")
 
     def members_key(self, name):
         self.post.set_key(name, self.post.get_key("Ann"))

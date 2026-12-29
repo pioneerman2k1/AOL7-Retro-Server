@@ -101,7 +101,7 @@ class Link:
         self.draft = None        # the message being sent
         self.relay = False       # True if a relay on the member's PC locks and opens messages: sealed.py
         self.records = bytearray()
-        self.instant = sealed.Instant(self._to_relay, self._not_sent)
+        self.instant = sealed.Instant(self._to_relay, self._not_sent, lambda: self.post.get_key(self.name))
         self.locked = None       # what the relay gave for the message being sent: Sealed, or why it cannot be sent
         self.line = None         # the same for what was typed in a private room: (number of the room, Sealed), or the reason
         self.locked_name = b""   # the same for the name of its file
@@ -170,7 +170,10 @@ class Link:
                 self.instant.add(body[:8], body[8:].decode("latin-1")[:300])
             elif kind == sealed.ROOMS:
                 self.rooms.able(self, True)
-                self.styles = body[:1] == b"\1"
+                self.styles, self.instant.aways = body[:1] == b"\1", body[1:2] == b"\1"
+            elif kind == sealed.AWAY:
+                with self.hub.lock:
+                    self.instant.away(body, accounts.key(self.name), self.post.get_key(self.name))
             elif kind == sealed.LINE:
                 self.line = body[:sealed.ROOM_SIZE], sealed.Sealed(body[sealed.ROOM_SIZE:])
                 if len(self.line[1].text) != sealed.LINE_SIZE:
