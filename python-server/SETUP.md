@@ -30,6 +30,9 @@ sign up by themselves. `python accounts.py list` shows the names; `password` and
 type the name again, so the next person with that name starts fresh. Do it while the member is signed off.
 If you start the server with other places for these files, give `accounts.py` the same `--mail`, `--buddies` and `--boards`.
 
+A new member finds a first mail, so AOL says "You've Got Mail" at the first sign-on. Its words are in `welcomemail.txt`: the first line is the
+subject, `{name}` becomes the screen name. Change it as you like before you create accounts; if the file is empty, no mail is sent.
+
 ## 3. Start the server
 
     python server.py --host <server address>
@@ -132,7 +135,7 @@ not saved. What they ask it to remember, such as a name, is kept in `buddies` un
 its key is in `bot.key`: keep that file, or members get a warning that its key has changed.
 
 **Notify AOL** in an instant message window (US build) reports the writer to you, in `buddies/reports.txt`. The message
-itself is not in it. `accounts.py` can remove an account.
+itself is not in it. The same link in a chat room lets a member write to you what happened there; it goes to the same file. `accounts.py` can remove an account.
 
 **Address book.** AOL keeps it on each member's own computer. The server never sees it.
 

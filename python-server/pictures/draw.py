@@ -40,7 +40,9 @@ class Picture:
 
 def cut(p, window, *only):
     """Save the parts of a whole window."""
-    whole = p.image.resize(p.size, Image.LANCZOS).quantize(200, dither=Image.Dither.NONE).convert("RGB")
+    whole = p.image.resize(p.size, Image.LANCZOS)
+    if window != "chatroom":  # there it would lose the red of two small signs
+        whole = whole.quantize(200, dither=Image.Dither.NONE).convert("RGB")
     for part, (x, y, width, height, *_) in PARTS[window].items():
         if not only or part in only:
             whole.crop((x, y, x + width, y + height)).quantize(64, dither=Image.Dither.NONE).save(HERE / f"{window}_{part}.gif", optimize=True)
@@ -449,6 +451,42 @@ def chatlist():
     cut(p, "chatlist", *(part for part in PARTS["chatlist"] if not part.startswith("tab")))
 
 
+def chatroom():
+    face, pale, blue, edge, ink = "#ccffff", "#c9e9f4", "#76c1e8", "#3f86a8", "#12405c"
+    p = Picture(664, 345, face)
+    for x, y, width, words in ((488, 5, 107, "Chat Options"), (613, 5, 44, "Help"), (422, 292, 49, "Send")):
+        p.shape("rounded_rectangle", x, y, x + width, y + 19.5, radius=4, fill=blue, outline=edge, width=1.4)
+        p.shape("rounded_rectangle", x + 2, y + 2, x + width - 2, y + 10, radius=2.5, fill=pale)
+        p.text(x + width / 2 - 10 * (words == "Chat Options"), y + 10, words, 11.5, ink, bold=.35)
+    p.shape("polygon", 570, 12, 582, 12, 576, 18.5, fill=ink)
+    tab = "#78b9d9"
+    p.shape("rounded_rectangle", 478.7, 52, 592, 90, radius=7, fill=tab, outline="#2c6c8c", width=1.4)
+    p.shape("rectangle", 478, 74, 660, 79, fill=tab)
+    p.shape("line", 591, 73.5, 660, 73.5, fill="#2c6c8c", width=1.4)
+    p.text(533, 64, "People Here", 12, "#0b2f45", bold=.45)
+
+    def person(x, y, color):
+        p.shape("pieslice", x - 9, y + 5, x + 9, y + 23, start=180, end=360, fill=color, outline="#1c1c1c", width=1.3)
+        p.shape("ellipse", x - 5, y - 5, x + 5, y + 6, fill=WHITE, outline="#1c1c1c", width=1.3)
+
+    p.shape("rounded_rectangle", 541, 271, 565, 288, radius=2, fill=WHITE, outline="#1c1c1c", width=1.3)
+    p.shape("pieslice", 543.5, 279.5, 553.5, 290, start=180, end=360, fill="#d9a441")
+    p.shape("ellipse", 546, 273.5, 551, 279.5, fill="#d9a441")
+    for y in (275.5, 279.5, 283.5):
+        p.shape("line", 556, y, 562, y, fill="#3f9fd0", width=1.3)
+    for x, color, words in ((600, "#e39a2d", "Ignore"), (506, "#6f9fc8", "Eject")):
+        person(x - 1, 275, color)
+        p.image.paste(face, tuple(int(v * BIG) for v in (x - 12, 288.5, x + 12, 300)))
+        p.shape("ellipse", x + 3.5, 268.5, x + 13.5, 278.5, fill="#cc0000")
+        for way in (-1, 1):
+            p.shape("line", x + 6.7, 273.5 - 1.9 * way, x + 10.3, 273.5 + 1.9 * way, fill=WHITE, width=1.3)
+        p.text(x, 297, words, 11, ink, bold=.3)
+        p.text(x, 308, "Member", 11, ink, bold=.3)
+    p.text(553, 297, "Buddy", 11, ink, bold=.3)
+    p.text(553, 308, "Info", 11, ink, bold=.3)
+    cut(p, "chatroom")
+
+
 def radio():
     navy, blue, green = "#000066", "#336699", "#66cccc"
     p = Picture(550, 322, blue)
@@ -504,4 +542,5 @@ if __name__ == "__main__":
     friend()
     mailcenter()
     chatlist()
+    chatroom()
     radio()

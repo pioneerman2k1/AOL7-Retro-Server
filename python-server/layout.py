@@ -13,6 +13,7 @@ FILLED, CLEAR = (16, 37), (16, 39)  # whether text has a background of its own
 STYLE, TIP = (16, 88), (16, 193)
 EXACT_SIZE, EXACT_PLACES = (16, 77), (16, 94)  # of a window: without these, AOL puts everything one below the other
 PICTURE_ONLY = b"\x09"
+HIDDEN = (16, 7)
 
 
 def place(x: int, y: int, width: int, height: int, color: str = "") -> list:
@@ -57,6 +58,11 @@ def box(color: str, words: str, x: int, y: int, width: int, height: int, size: i
 
 def shown(name: str, x: int, y: int, width: int, height: int, first: bool = False) -> list:
     return [fdo.atom(windows.START_OBJECT if first else windows.START_SIBLING, bytes([LABEL])), *place(x, y, width, height), fdo.atom(art.ART, art.picture(name))]
+
+
+def fetched(names: list) -> list:
+    """Pictures that are not shown, so that AOL already has them when a window needs them at once."""
+    return [atom for name in names for atom in (fdo.atom(windows.START_SIBLING, bytes([LABEL])), *place(0, 0, 1, 1), fdo.atom(HIDDEN, b"\1"), fdo.atom(art.ART, art.picture(name)))]
 
 
 def picture_button(name: str, tip: str, keyword: str, x: int, y: int, width: int, height: int, color: str) -> list:

@@ -1,0 +1,15 @@
+Welcome to AOL!
+Hello {name},
+
+You've got mail! This is the first one, so there is something in your mailbox when you sign on.
+
+A few things to try:
+
+- Press Ctrl+K and type a keyword. "help" explains the basics, and "keywords" lists the others.
+- Click Write to send mail to other members. All you need is their screen name.
+- Add friends to your Buddy List. You see when they are online and can send them an instant message.
+- Keyword "internet" leads to web sites as they were in 2001.
+
+This is not the AOL company. It is a server run by somebody who likes AOL 7.0, for the original program. Nobody from here will ever ask for your password.
+
+Have fun!

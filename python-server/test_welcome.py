@@ -30,7 +30,7 @@ class WelcomeTest(unittest.TestCase):
 
     def test_every_picture_can_be_sent(self):
         heads = [*(windows.page(key, "x", "x") for key in windows.PICTURES), *(made(b"", services.About(canada=canada)) for made in services.WINDOWS.values() for canada in (False, True)),
-                 *(chat.list_window([], kind=kind) for kind in (chat.SERVERS, chat.MEMBERS))]
+                 *(chat.list_window([], kind=kind) for kind in (chat.SERVERS, chat.MEMBERS)), chat.room_window("x", 1, True)]
         asked = {data for window in (shown(), shown(mail=True), shown(kids=True), *heads) for kind, data in fdo.decode(window) if kind == art.ART}
         self.assertEqual(asked, {number for number, _ in art.pictures().values()})
         self.assertEqual(len(asked), len(art.pictures()))

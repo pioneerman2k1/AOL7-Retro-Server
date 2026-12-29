@@ -11,6 +11,7 @@ import html
 import fdo
 import layout
 import pages
+import services
 import sites
 import windows
 
@@ -65,4 +66,6 @@ def window(name: str, works, mail: bool, soon: list, boards: int, kids: bool = F
               *layout.text("<B>AOL Keyword: Welcome</B>", 400, 347, 192, 18),
               *layout.shown("corner", 0, 369, SIDE, 56),
               *layout.box(BAND, band, SIDE, 369, WIDTH - SIDE, 56, size=9)]
+    if not kids:  # people and lines that come while AOL still fetches the pictures of a chat window are lost, with an error
+        atoms += layout.fetched([f"chatroom_{part}" for part in services.PARTS["chatroom"]])
     return fdo.stream(*atoms, a(windows.END_OBJECT), a(windows.UPDATE), a(fdo.WAIT_OFF))

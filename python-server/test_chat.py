@@ -1,5 +1,8 @@
+import tempfile
 import unittest
+from pathlib import Path
 
+import art
 import chat
 import fdo
 import mail
@@ -36,13 +39,14 @@ class ChatTests(unittest.TestCase):
         body = fdo.stream(fdo.atom(fdo.DE_DATA, data))
         return self.split(link._token(token, body, b"\0\0" + body) + link.flush())
 
-    def split(self, raw):
+    def split(self, raw, counts=False):
+        """Without the number of people in the window, unless ``counts`` is set."""
         found = []
         while raw:
             size = int.from_bytes(raw[4:6], "big")
             found.append(raw[6:6 + size])
             raw = raw[6 + size:]
-        return found
+        return [one for one in found if (b"People Here - " in one and one[:2] == b"aT" and len(one) < 100) == counts]
 
     def heard(self, link):
         return self.split(link.flush())
@@ -56,6 +60,16 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.heard(ann), [b"AA\2hi <b> & there\0"])
         self.assertEqual(self.send(bob, chat.SAY, " \0\r\n "), [])
         self.assertEqual(self.rooms.list(), [("Lobby", 2)])
+
+    def test_number_of_people(self):
+        ann, seen = self.join("Ann", "Lobby"), []
+        bob = self.join("Bob", "Lobby")
+        for act in (lambda: None, lambda: self.rooms.leave(bob), lambda: self.rooms.say(ann, "hi")):
+            act()
+            seen.append([one[2:] for one in self.split(ann.flush(), counts=True)])
+        self.assertEqual([len(one) for one in seen], [1, 1, 0])
+        self.assertIn(b"People Here - 2", seen[0][0])
+        self.assertIn(b"People Here - 1", seen[1][0])
 
     def test_dice(self):
         ann, bob = self.join("Ann", "Den"), self.join("Bob", "Den")
@@ -308,10 +322,10 @@ class BuddyChatTests(ChatTests):
     def test_eject(self):
         ann, bob, cat = map(self.join, ("Ann", "Bob Bee", "Cat"))
         got = b"".join(self.invite(ann, "Bob Bee, Cat", "Den"))
-        self.assertIn(b" Eject ", got)
+        self.assertIn(art.picture("chatroom_eject"), got)
         numbers = {who: self.number(who) for who in (bob, cat)}
         for who in (bob, cat):
-            self.assertNotIn(b" Eject ", b"".join(self.send(who, chat.JOIN, numbers[who])))
+            self.assertNotIn(art.picture("chatroom_eject"), b"".join(self.send(who, chat.JOIN, numbers[who])))
         self.assertIn(b"Only the person who opened", b"".join(self.send(bob, chat.EJECT, "Cat")))
         self.assertIn(b"cannot eject yourself", b"".join(self.send(ann, chat.EJECT, "Ann")))
         self.assertIn(b"Click a name", b"".join(self.send(ann, chat.EJECT)))
@@ -327,6 +341,20 @@ class BuddyChatTests(ChatTests):
         self.invite(ann, "Bob Bee", "Den")
         self.assertEqual(self.send(bob, chat.JOIN, self.number(bob))[-1], b"CA\2Bob Bee\0")
 
+    def test_notify_aol(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        ann = self.join("Ann", "Den")
+        ann.hub.folder = folder
+        self.assertIn(b"aol://1722:notifyaol", chat.room_window("Den", 1))
+        self.assertIn(b"<B>Den</B>", b"".join(self.send(ann, b"Kk", "notify aol")))
+        self.send(ann, chat.NOTIFY, "  ")
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertIn(b"Thank you", b"".join(self.send(ann, chat.NOTIFY, "Bob is\r\nrude")))
+        self.assertRegex((folder / oscar.REPORTS).read_text(), r"^\d{4}-\d\d-\d\d \d\d:\d\d Ann reports the chat room Den: Bob is rude\n$")
+        for _ in range(9):
+            self.send(ann, chat.NOTIFY, "again")
+        self.assertIn(b"Not sent", b"".join(self.send(ann, chat.NOTIFY, "again")))
+
     def test_teen(self):
         self.limits["ann"] = "teen"
         ann, bob = self.join("Ann"), self.join("Bob Bee", "Den")
@@ -336,6 +364,7 @@ class BuddyChatTests(ChatTests):
         self.assertIn(b" \tLobby", shown)
         self.assertNotIn(b"Den", shown)
         self.assertNotIn(chat.SHOW + bytes([chat.START]), shown)
+        self.assertIn(b"turned off", b"".join(self.send(ann, chat.SHOW, bytes([chat.MEMBERS]))))
         for what in (chat.START, chat.PRIVATE, chat.MEMBERS):
             self.assertNotIn(b"Den", b"".join(self.send(ann, chat.SHOW, bytes([what]))))
         self.assertIn(b"set to Teen", b"".join(self.send(ann, b"Kk", "set parental controls")))

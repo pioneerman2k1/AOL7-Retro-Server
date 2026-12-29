@@ -82,6 +82,23 @@ class AccountTests(unittest.TestCase):
         post.db.close()
         forum.db.close()
 
+    def test_new_members_have_mail(self):
+        path = self.members.path.parent / "mail.db"
+        self.assertEqual(self.run_tool("add", "Ann  Bee"), "")
+        self.assertEqual(self.run_tool("password", "Ann Bee"), "")
+        self.assertIn("exists", self.run_tool("add", "Ann Bee"))
+        post = mail.Mail(path)
+        self.assertTrue(post.unread("annbee"))
+        (row,) = post.rows("Ann Bee", "new")
+        sender, to, _, subject, _, body = post.open("Ann Bee", row[0])
+        self.assertEqual((sender, to, subject), (mail.ROBOT, "Ann Bee", "Welcome to AOL!"))
+        self.assertTrue(body.startswith(b"Hello Ann Bee,<BR>"))
+        self.assertNotIn(b"\n", body)
+        with mock.patch("accounts.WELCOME", path.with_name("none.txt")):
+            self.assertEqual(self.run_tool("add", "Bob"), "")
+        self.assertFalse(post.keeps("Bob"))
+        post.db.close()
+
     def test_bad_names_and_passwords_are_refused(self):
         for name in ("ab", "1abc", "New User", "guest", "a" * 17, "a/b/c", "RetroFan"):
             with self.assertRaises(ValueError, msg=name):

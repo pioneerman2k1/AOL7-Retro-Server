@@ -17,7 +17,7 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption on a modern PC.
 - `names.py`: the list of screen names AOL offers at sign-on.
-- `accounts.py`: screen names, salted scrypt hashes in `accounts.json`.
+- `accounts.py`: screen names, salted scrypt hashes in `accounts.json`. `add` also puts `welcomemail.txt` into the new mailbox.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
 - `bot.py`: the optional chat bot, a messaging session without a connection. `unlock.py`: opens messages that relays locked for it, and locks its answers.
 - `chat.py`: chat rooms, and Buddy Chat's private ones.
@@ -164,6 +164,19 @@ with (73,0) instead, it is not the current window, and the name lands in whateve
 If the room's window is gone when the first `CA` arrives, the US build loses its connection. Keyword `slingo` therefore sends its
 page before the room. Ignoring, dice and rooms like "Lobby 2" are done by the server.
 
+Only the US build has AOL's own room window (form 2cd282), so the server sends one to all builds. It is laid out like the window of AOL 7.0 UK
+in a YouTube recording (T7LDP47dCTM, at 2:40). What differs on purpose:
+- No font, size and color buttons: lines travel as plain text, and the relay would first have to clean the HTML of strangers.
+- What the menu "Chat Options" held is not known. The button opens a page that says so and names what works here.
+- "Notify AOL" is a short form of ours (token `zH`). The report goes to the server's owner, without the lines of the room.
+- "Eject" is an addition, for the member who opened a private room.
+
+"People Here - 5" is a label the server rewrites with (16,24). Select window and label with (1,9) and (1,10); if the window is gone, (15,19) and (0,7) skip the
+rest. Close both selections with (1,29), the label's and the window's: otherwise AOL shows one error after another and has to be ended.
+The label must not carry the tag of AOL's own form (0x105), or the list stays empty.
+People and lines that arrive while AOL still fetches the pictures of the window are lost, with an error. The Welcome window therefore
+names these pictures too, hidden, so AOL has them before the first room.
+
 Buddy Chat is not the one of AIM: `Coolapi.dll` has no chat rooms and no file transfer. AOL sends `3Y` on the main connection, fields
 marked by (1,10): 6 names, 2 message, 5 room, 7 a keyword, 11 what kind. Atom (1,8) with the number of (1,7) selects its window.
 
@@ -189,8 +202,6 @@ but it can send the line's words: `zD`. The server looks them up in the window i
 Polls and pictures are additions of this server. No source was found that shows either on a board of AOL 7.0, and the program's own form 200065
 has only a subject and a text. A poll is a list whose lines vote. A picture is added and shown in AOL's browser, which can send files and knows
 GIF and JPEG. `boards.checked` takes comments and what a camera wrote (Exif) out of it.
-
-Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 
 ## Mail
 AOL's mail tool runs the mailbox, Read and Write windows. Requests, with the number of the
@@ -305,6 +316,7 @@ handshake, to end up with ciphers from around 2000. Not worth it.
   `//roll` alone leaves readable, because the server rolls. The first person's relay decides: without one the room is readable, and
   AOL says so. The server knows who is in a room, when they write, the room's name and the text of the invitation. It can hold lines back.
   Each line costs the sender three curve operations and one ML-KEM operation per person, so a full room is slow on a slow PC.
+  Tried with a full room of 23, two of them real AOLs (UK and US). On a new PC a line reached the 21 simulated members within 0.2 seconds.
 - Tested on Windows 98 with both builds: sign-on, locked mail and instant messages both ways. The recorded traffic (mail)
   and the running server's memory (instant messages) held no readable words.
 - Opening a mail in a list costs one key operation each, so a full mailbox may take a while on a slow PC.

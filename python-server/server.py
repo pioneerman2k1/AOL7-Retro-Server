@@ -57,7 +57,7 @@ MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
 PACKET = b"yc"  # token around the packets of tunnel.py
 WHOLE_PACKET, GIVEN_ADDRESS, PROBLEM = 0, 3, 8  # fields of the y requests
-IN_PIECES = (boards.POST, chat.INVITE, chat.SAY)  # requests with fields so long that AOL sends them in several
+IN_PIECES = (boards.POST, chat.INVITE, chat.SAY, chat.NOTIFY)  # requests with fields so long that AOL sends them in several
 MAX_REQUEST = 8000  # bytes of one of those
 SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
@@ -66,7 +66,7 @@ GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
              "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols", "radiosites": "radio", **landing.KEYWORDS}  # keyword -> its page in web.py
 CHAT_LIST = ("chat", "chatrooms", "chatroomlistings", "peopleconnection")  # keywords for the list of rooms
-NOT_FOR_KIDS = (*CHAT_LIST, "chatnow", "boards", "memberdirectory", "slingo", "internet", "web", *landing.KEYWORDS)  # not offered to them
+NOT_FOR_KIDS = (*CHAT_LIST, "chatnow", "boards", "memberdirectory", "slingo", "chatoptions", "internet", "web", *landing.KEYWORDS)  # not offered to them
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
     **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
@@ -107,6 +107,7 @@ class Link:
         self.visits = 0          # rooms entered so far
         self.limit = ""          # the limit of this account, see accounts.py
         self.started = time.monotonic()  # for the Online Clock
+        self.reports = 0         # sent with Notify AOL
         self.ignored = set()     # keys of the people whose lines this member does not want to see in chat rooms
         self.listed = []         # the rooms in the list of rooms, as this member sees it
         self.found = []          # the members found in the Member Directory
@@ -259,14 +260,16 @@ class Link:
         self.tell(b"aT" + windows.page("instant", "Instant Message", f"Your message was not sent. {reason}"))
 
     def _chat(self) -> bytes:
-        out = b""
+        out, moved = b"", False
         while self.heard:
             payload = self.heard.popleft()
+            moved = moved or payload[:2] in (chat.ARRIVED, chat.LEFT)
             if payload[:2] == chat.RELAY:
                 out += payload[2:]
             else:
                 out += self._stream(payload[2:], secret=True) if payload[:2] == b"aT" else self._data(payload)
-        return out
+        place = self.rooms.places.get(self) if moved else None
+        return out + (self._stream(chat.count(len(place[0].people))) if place else b"")
 
     def _messaging(self) -> oscar.Session:
         """AOL has opened its messaging connection."""
@@ -404,6 +407,8 @@ class Link:
             return self._ignore((self._fields(body)["text"] or [""])[0])
         if token == chat.EJECT:
             return self._eject((self._fields(body)["text"] or [""])[0])
+        if token == chat.NOTIFY:
+            return self._notify((self._fields(body)["text"] or [""])[0])
         if token == chat.LEAVE:
             if int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big") == self.visits:
                 self.rooms.leave(self)  # otherwise it is an earlier room's window that closed
@@ -598,7 +603,7 @@ class Link:
                 kind = chat.MEMBERS if members and not any(people for _, people in servers) else chat.SERVERS
             rooms = members if kind == chat.MEMBERS else servers
             if kind == chat.MEMBERS and not rooms:
-                message = message or "Members have no rooms open right now."
+                message = message or ("Members' rooms are turned off for this screen name." if self.limit == "teen" else "Members have no rooms open right now.")
         if len(rooms) > chat.MOST_LISTED:
             message = f"{message}\nOnly the first {chat.MOST_LISTED} of {len(rooms)} rooms are listed. Use Search for the others.".strip()
         self.listed_as = rooms[:chat.MOST_LISTED]
@@ -688,6 +693,20 @@ class Link:
             text = (f"You no longer see what {other.name} says. Click Ignore again to undo this."
                     if chat.key(other.name) in self.ignored else f"You see what {other.name} says again.")
         return out + self._data(chat.announced(text)) + self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+
+    def _room(self) -> str:
+        place = self.rooms.places.get(self)
+        return place[0].name if place else ""
+
+    def _notify(self, text: str) -> bytes:
+        text = chat.clean(text, chat.MAX_REPORT)
+        if not text:
+            return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+        room = self._room()
+        sent = self.reports < 10 and self.hub.report(self.name, f"the chat room {room}" if room else "a problem", text)
+        self.reports += sent
+        return self._stream(windows.close("notifyaol")) + self._stream(windows.page(
+            "notified", "Notify AOL", "Thank you. The person who runs this server can read your report now." if sent else "Not sent. Please try again later.", height=4))
 
     def _locate(self, name: str) -> bytes:
         """Where a member is: only what the Buddy List or the list of rooms would show as well."""
@@ -1006,6 +1025,8 @@ class Link:
                 return self._board(boards.TOPICS, windows.number(board.key), response_id=response_id)
             if key == "memberdirectory":
                 return self._directory("", response_id)
+            if key == "notifyaol":
+                return self._stream(windows.close(key)) + self._stream(chat.notify_window(self._room(), response_id))
             if key == "memberprofile":
                 return self._stream(windows.close(key)) + self._stream(chat.member_window("", response_id))
             if key == "onlineclock":
@@ -1047,7 +1068,7 @@ class Link:
         key = pages.ALIASES.get(key, key)
         if self.me.kids and (key in NOT_FOR_KIDS or self.forum.find(key)):
             return False
-        if key in (*OWN_PAGES, *OWN_WINDOWS, *CHAT_LIST, *pages.keywords(), "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock", *services.KEYWORDS):
+        if key in (*OWN_PAGES, *OWN_WINDOWS, *CHAT_LIST, *pages.keywords(), "boards", "chatnow", "memberdirectory", "memberprofile", "notifyaol", "onlineclock", *services.KEYWORDS):
             return True
         if self.me.kids:
             return year and (key in found.names and found.names[key].key in sites.FOR_KIDS

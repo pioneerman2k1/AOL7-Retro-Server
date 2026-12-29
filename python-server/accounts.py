@@ -1,6 +1,6 @@
 """Screen names and passwords, kept in accounts.json.
 
-    python accounts.py add NAME        create an account (asks for a password)
+    python accounts.py add NAME        create an account (asks for a password), with a first mail from welcomemail.txt
     python accounts.py password NAME   change a password
     python accounts.py remove NAME     also erases the member's mailbox, buddy list, profile, favorites, calendar and messages on the boards
     python accounts.py limit NAME kids  for a child: only the sites for kids, no chat rooms or message boards, no mail from the internet
@@ -15,6 +15,7 @@ import argparse
 import getpass
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -24,6 +25,7 @@ import time
 from pathlib import Path
 
 FILE = Path(__file__).with_name("accounts.json")
+WELCOME = Path(__file__).with_name("welcomemail.txt")  # the first mail of a new member: subject, then text. Empty or gone = none
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9 ]{2,15}")
 RESERVED = {"newuser", "guest", "existingmember", "aol", "cleverkid"}  # names AOL itself sends, the one that signs return receipts, and bot.py
 LIMITS = ("kids", "teen")
@@ -126,6 +128,15 @@ def stores(args) -> list:
             *([boards.Boards(args.boards)] if args.boards.exists() else [])]
 
 
+def welcome(name: str, path: Path):
+    """Put the first mail into the mailbox of a new member, so AOL says "You've Got Mail"."""
+    import mail  # it imports this file
+    subject, _, text = (WELCOME.read_text(encoding="utf-8") if WELCOME.exists() else "").strip().partition("\n")
+    if subject:
+        body = html.escape(text.strip().replace("{name}", name), quote=False).replace("\n", "<BR>")
+        mail.Mail(path).deliver(name, mail.ROBOT, subject.strip(), body.encode("latin-1", "xmlcharrefreplace"))
+
+
 def main():
     parser = argparse.ArgumentParser(description="Manage screen names.")
     parser.add_argument("action", choices=["add", "password", "remove", "limit", "list"])
@@ -167,6 +178,8 @@ def main():
             if password != getpass.getpass("Again: "):
                 raise ValueError("the passwords do not match")
             accounts.set(args.name, password, new=args.action == "add")
+            if args.action == "add":
+                welcome(accounts.load()[key(args.name)]["name"], args.mail)
     except ValueError as error:
         raise SystemExit(f"error: {error}")
     print("done")

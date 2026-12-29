@@ -32,6 +32,8 @@ MAX_WORDS = 40   # characters to search for
 MOST_LISTED = 50  # rooms or members in one list
 PICKED, WRITE = b"zP", b"zM"  # a double click on a person in the list, and "Send Message" in the window that opens
 PICKED_ONE = b"\1"  # in place of a name: the person last picked
+NOTIFY, MAX_REPORT = b"zH", 400  # "Send" in the form of Notify AOL, and the characters in it
+ROOM_COLOR = "ccffff"      # the real one is "d0e6f3", which turns gray on a screen with 256 colors
 INVITE = b"3Y"    # "Send Now" in AOL's Buddy Chat window
 MAX_INVITED = 50  # names in one invitation
 ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
@@ -41,6 +43,7 @@ RELAY = b"\0\0"  # in front of what is told to a member's relay, not to AOL (sea
 ROLL = re.compile(r"(?i)//roll((?:\s*-\s*(?:dice|sides)\s*\d{1,3})*)")
 MOST_DICE, MOST_SIDES = 15, 999                   # as on AOL; two dice with six sides if nothing is said
 TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects the text and the list
+COUNT_TAG = b"\2\3"                              # "People Here - 5"
 TYPED_TAG = b"\2\0"                              # not below 256: the people in the list have those
 NEW_MESSAGE, TO_FIELD, MESSAGE_FIELD = bytes.fromhex("29b443"), b"\1", b"\2"  # AOL's window for an instant message
 USE_WINDOW = (11, 0)                              # the chat tool takes over the selected window
@@ -331,42 +334,48 @@ def invitation(sender: str, message: str, room: str, number: int, locked: bool =
 
 
 def room_window(name: str, visit: int, owner: bool = False) -> bytes:
-    """The window for a room. Its owner can eject people. ``visit`` comes back when it is closed."""
-    a, yes = fdo.atom, b"\1"
-    send = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, SAY), a(windows.CONTEXT_TAG, TYPED_TAG),
-                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER),
-                      a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.REPLACE), a(windows.END_DATA), a(windows.UPDATE),
-                      a(windows.FOCUS), a(windows.END_CONTEXT))
-    pick = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, PICKED), a(windows.CONTEXT_TAG, PEOPLE_TAG),
-                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
-    buttons = []
-    for i, (label, token) in enumerate((("Ignore", IGNORE), ("Eject", EJECT))[:1 + owner]):
-        action = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, PEOPLE_TAG),
-                            a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
-        buttons += [a(windows.START_SIBLING if i else windows.START_OBJECT, bytes([windows.BUTTON]) + f" {label} ".encode()), *windows.colors(),
-                    a(windows.SELECT_ACTION, action)]
+    """The window for a room, laid out like the one in a recording of AOL UK 7.0. Its owner can eject people.
+    ``visit`` comes back when it is closed."""
+    a, edge, sibling = fdo.atom, layout.EDGE, windows.START_SIBLING
+    part = lambda name, action=b"": services.shown("chatroom", name, action=action)
+    chosen = lambda token: fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, PEOPLE_TAG),
+                                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    send = _send_typed(SAY)[:-len(fdo.atom(fdo.END))] + b"".join((
+        a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.REPLACE), a(windows.END_DATA), a(windows.UPDATE), a(windows.FOCUS), a(windows.END_CONTEXT), a(fdo.END)))
     closed = fdo.stream(a(windows.SEND_TOKEN_ARG, LEAVE + visit.to_bytes(2, "big")))
     return fdo.stream(
-        a(windows.PRESET_GID, windows.window_id("chatroom")),
-        a(windows.START_OBJECT, bytes([windows.WINDOW]) + windows.text_bytes(name)),
-        a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER),
-        a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed), windows.color(windows.FACE, windows.CREAM),
-        a(windows.START_OBJECT, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
-        a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), a(windows.SIZE, bytes([56, 14])),
-        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.COLUMN),
-        a(windows.START_OBJECT, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), a(windows.SIZE, bytes([18, 12])),
-        a(windows.SELECT_ACTION, pick),
-        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW), *buttons, a(windows.END_OBJECT),
-        a(windows.END_OBJECT),
-        a(windows.END_OBJECT),
-        a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
-        a(windows.START_OBJECT, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG),
-        a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")), a(windows.WRITABLE, yes),
-        a(windows.START_SIBLING, bytes([windows.BUTTON]) + b"  Send  "), *windows.colors(), a(windows.DEFAULT, yes),
-        a(windows.SELECT_ACTION, send),
-        a(windows.END_OBJECT), a(windows.END_OBJECT),
-        a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),
+        *layout.window("chatroom", name, 664, 345, ROOM_COLOR), a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
+        a(windows.START_OBJECT, bytes([windows.VIEW])), a(windows.TAG, TEXT_TAG), *layout.place(5, 2, 468, 280),
+        *part("options"), *part("help"),
+        a(sibling, bytes([windows.LABEL]) + b"People Here - 1"), a(windows.TAG, COUNT_TAG), *layout.place(487, 32, 120, 14), a(windows.FONT, windows.SMALL_BOLD),
+        *part("tab"), a(sibling, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), *layout.place(478, 79, 182, 181), a(windows.SELECT_ACTION, chosen(PICKED)),
+        a(sibling, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")),
+        *layout.place(5, 290, 411, 24), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *part("send", send), a(windows.DEFAULT, b"\1"),
+        *part("info", chosen(PICKED)), *part("ignore", chosen(IGNORE)), *(part("eject", chosen(EJECT)) if owner else []),
+        *layout.text(layout.link("notifyaol", "Notify AOL"), 536, 322, 90, 18),
+        a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
+
+
+def count(people: int) -> bytes:
+    """Write how many people are here, if the room's window is open. AOL's chat tool does not."""
+    a = fdo.atom
+    return fdo.stream(a(windows.CONTEXT_GID, windows.window_id("chatroom")), a(windows.IF_FOUND, b"\1\2"), a(windows.CONTEXT_TAG, COUNT_TAG),
+                      a(windows.WORDS, f"People Here - {people}".encode()), a(windows.END_CONTEXT), a(windows.UPDATE), a(windows.END_CONTEXT),
+                      a(windows.SKIP_TO, b"\1"), a(windows.SKIP_TO, b"\2"))
+
+
+def notify_window(room: str = "", response_id: bytes = b"") -> bytes:
+    """A short form to tell the server's owner about a problem."""
+    a = fdo.atom
+    words = (f"Tell the person who runs this server about a problem{' in ' * bool(room)}<B>{html.escape(room, quote=False)}</B>. Write who it was and what happened."
+             + " What was said in the room is not sent along." * bool(room))
+    return fdo.stream(
+        *([a(windows.RESPONSE_ID, response_id)] if response_id else []), *layout.window("notifyaol", "Notify AOL", 360, 200, ROOM_COLOR),
+        *layout.text(words, 10, 8, 340, 48, first=True),
+        a(windows.START_SIBLING, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([50, 6]) + MAX_REPORT.to_bytes(2, "big")),
+        *layout.place(10, 60, 340, 100), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *layout.button("Send", _send_typed(NOTIFY), 145, 168, 70, 22),
+        a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
 def person_window(name: str, profile: str, me: bool, ignored: bool = False, owner: bool = False) -> bytes:

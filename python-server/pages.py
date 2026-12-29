@@ -110,7 +110,7 @@ def keywords() -> list:
 def listing(works=lambda target: True) -> str:
     """The keywords that are not web sites, one per line, as far as they work for this member. The chat rooms have no page."""
     left_out = (*UNLISTED, *stories())
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in left_out), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail center", "mail controls", "parental controls", "radio", "sign on a friend", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in left_out), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail center", "mail controls", "notify aol", "parental controls", "radio", "sign on a friend", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
 
 
 def chosen(text: str) -> list:

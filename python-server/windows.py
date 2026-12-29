@@ -23,6 +23,7 @@ BUFFER_TOKEN, SEND_BUFFER = (4, 6), (4, 8)
 COLUMN, ROW, CENTER, CORNER = b"\x43", b"\x03", b"\x05", b"\1"
 CREAM = "fffbf0"         # the windows of AOL 7.0 have this color, with blue buttons
 FACE, INK, LIGHT, DARK, SHADOW, STYLE, FONT = (16, 82), (16, 83), (16, 84), (16, 85), (16, 96), (16, 88), (16, 10)
+WORDS = (16, 24)         # those on a label or button
 SMALL, SMALL_BOLD, BOLD, LARGE = b"\0\x08\0", b"\0\x08\1", b"\0\x0a\1", b"\0\x10\1"  # fonts: family, size, 1 for bold
 BLUE_BUTTON = ("006daa", "ffffff", "91b6ff", SMALL)  # color, text, upper edge, font: as AOL's own
 CHOSEN = b"\1"           # the event of a click, or a double click in a list
@@ -31,7 +32,7 @@ MAKE_HTML, HTML_LINKS, HTML_DONE = (25, 0), (25, 4), (25, 15)  # a text view tha
 TABS = (16, 18)          # where columns start, in characters
 RUN = (2, 1)             # make an event happen
 PICTURES = {"setparentalcontrols": "h_lock", "setparentalcontrolskids": "h_lock", "setparentalcontrolsteen": "h_lock", "mailcontrols": "h_lock", "startchat": "h_chat",
-            "chatnow": "h_chat", "lolonline": "h_chat", "dice": "h_chat", "memberdirectory": "h_people", "memberprofile": "h_people", "person": "h_people",
+            "chatnow": "h_chat", "lolonline": "h_chat", "dice": "h_chat", "chatoptions": "h_chat", "memberdirectory": "h_people", "memberprofile": "h_people", "person": "h_people",
             "news": "h_news", "aollive": "h_live", "help": "h_help"}  # next to the name of a window
 OPEN_PAGE = b"zA"        # our own token: a button asks for page number n
 SIGN_ON = b"zS"          # our own token: the sign-on form was sent
