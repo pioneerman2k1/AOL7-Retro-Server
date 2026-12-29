@@ -18,6 +18,7 @@ from pathlib import Path
 
 import accounts
 import bot
+import chat
 import fdo
 import files
 import mail
@@ -27,6 +28,7 @@ import sealed
 import server
 import test_files
 import tunnel
+import windows
 from test_tunnel import Caller
 from tunnel import ACK, SYN
 
@@ -179,7 +181,7 @@ class Aol:
     """What AOL says to the relay: FLAP frames like US builds, or P3 frames like UK builds."""
 
     def __init__(self, port: int, name: str, flap: bool):
-        self.packets = []
+        self.packets, self.lines = [], []
         self.flap, self.buf, self.tx = flap, bytearray(), p3.SEQ_MAX
         self.s = socket.create_connection(("127.0.0.1", port), 5)
         self.s.settimeout(20)
@@ -223,8 +225,18 @@ class Aol:
             if data[:2] == b"yc":
                 self.packets += [packet for _, packet in tunnel.fields(data[2:])]
                 return []
+            if data[:2] in (chat.ARRIVED, chat.LEFT, chat.LINE, chat.ANNOUNCED):
+                self.lines.append(data)
+                return []
             if data[:2] in (b"aT", b"at"):
                 return fdo.decode(data[2 if data[:2] == b"aT" else 6:])
+
+    def chat(self, count: int = 1) -> list:
+        """The next things that happen in the chat room."""
+        while len(self.lines) < count:
+            self.hear()
+        found, self.lines = self.lines[:count], self.lines[count:]
+        return found
 
     def send(self, to: list, subject: bytes, body: bytes) -> list:
         a, packed = fdo.atom, zlib.compress(body)
@@ -344,6 +356,10 @@ class Buddy:
         for _ in range(int.from_bytes(data[i + 2:i + 4], "big")):
             i += 4 + int.from_bytes(data[i + 6:i + 8], "big")
         return name.decode(), data[i + 4:]
+
+
+ENCRYPTED = chat.announced("This room is encrypted. Only the people in the list can read what is said here.")
+READABLE = chat.announced("This room is not encrypted. The owner of the server can read what is said here.")
 
 
 def im(text: str) -> bytes:
@@ -699,6 +715,125 @@ class LockedMailTests(unittest.TestCase):
             while not any(why in data for _, data in ann.windows):
                 ann.windows += ann.aol.hear()
         self.assertFalse(any(b"secret" in data for data in seen))
+
+    def invite(self, aol, names, room, *others):
+        """Buddy Chat; returns the numbers of the invitations the others got."""
+        a = fdo.atom
+        fields = [atom for tag, text in ((6, names), (2, "Come to:"), (5, room)) for atom in (
+            a(windows.CONTEXT_TAG, bytes([tag])), a(fdo.DE_DATA, text.encode()), a(windows.END_CONTEXT))]
+        aol.say(chat.INVITE, a(fdo.START), a(windows.RESPONSE_ID, b"\0\0\0\x08"), *fields, a(fdo.END))
+        numbers = []
+        for other in others:
+            found = b""
+            while chat.JOIN not in found:
+                found = fdo.stream(*(a(k, d) for k, d in other.hear()))
+            numbers.append(found[found.index(chat.JOIN) + 2:][:3])
+        return numbers
+
+    def ask_for(self, aol, token, text):
+        data = text if isinstance(text, bytes) else text.encode("latin-1")
+        aol.say(token, fdo.atom(fdo.START), fdo.atom(fdo.DE_DATA, data), fdo.atom(fdo.END))
+
+    def den(self):
+        """Ann and Bob in a private room, with everything the server learns of what is said there."""
+        ann, bob = self.both()
+        number, = self.invite(ann, "Bob Bee", "Den", bob)
+        self.assertEqual(ann.chat(2), [ENCRYPTED, b"CA\1Ann\0"])
+        self.ask_for(bob, chat.JOIN, number)
+        self.assertEqual(bob.chat(3), [ENCRYPTED, b"CA\1Ann\0", b"CA\2Bob Bee\0"])
+        self.assertEqual(ann.chat(), [b"CA\2Bob Bee\0"])
+        return ann, bob
+
+    def test_private_rooms_are_locked(self):
+        seen, feed = [], server.Link.feed_relay
+        with mock.patch.object(server.Link, "feed_relay", lambda link, data: (seen.append(data), feed(link, data))[1]):
+            ann, bob = self.den()
+            for i, text in enumerate(("meet at noon", "x" * 200, "caf\xe9 & <b>")):
+                for who, other, number in ((ann, bob, b"\1"), (bob, ann, b"\2")):
+                    self.ask_for(who, chat.SAY, text)
+                    for reader in (other, who):
+                        self.assertEqual(reader.chat(), [b"AA" + number + text.encode("latin-1") + b"\0"], (i, number))
+            half = fdo.stream(fdo.atom(fdo.DE_DATA, b"at noon, \r\n in "))
+            ann.say(chat.SAY, half[:-3])  # AOL cuts long ones
+            ann.say(chat.SAY, fdo.atom(fdo.DE_DATA, b"pieces  "), fdo.atom(fdo.END))
+            self.assertEqual(bob.chat(), [b"AA\1at noon, in pieces\0"])
+            self.ask_for(ann, chat.SAY, "  ")
+            self.ask_for(ann, chat.SAY, "//Roll -dice3 -sides 9")
+            self.assertRegex(bob.chat()[0], rb"^Ab\x0c\0\0OnlineHost.\0\0Ann rolled 3 9-sided dice: \d \d \d$")
+            self.ask_for(ann, chat.SAY, "//roll at noon")
+            self.assertEqual(bob.chat(), [b"AA\1//roll at noon\0"])
+        for word in (b"noon", b"xxx", b"caf\xe9", b"pieces"):
+            self.assertFalse(any(word in data for data in seen), word)
+        self.assertEqual({len(line) for line in seen if line[:1] == sealed.LINE},
+                         {5 + 8 + sealed.HEAD_SIZE + 1 + 2 * (sealed.NAME_SIZE + sealed.BOX_SIZE) + sealed.LINE_SIZE})  # says nothing of its length
+        for log in (self.folder / "captures").iterdir():
+            self.assertNotIn("noon".encode().hex(), log.read_text())
+        self.ask_for(bob, chat.ENTER, "Lobby")  # from there on the server can read it, and AOL says so
+        self.assertEqual(bob.chat(2), [READABLE, b"CA\1Bob Bee\0"])
+        self.assertEqual(ann.chat(4)[-1], b"CB\2")
+        self.ask_for(bob, chat.SAY, "hello all")
+        self.assertEqual(bob.chat(), [b"AA\1hello all\0"])
+        self.ask_for(ann, chat.SAY, "alone")
+        self.assertEqual(ann.chat(), [b"AA\1alone\0"])
+
+    def test_private_room_needs_a_relay(self):
+        ann, _ = self.both()
+        dan = server.Link(members=self.members, rooms=self.server.rooms, post=self.post)
+        dan.flap = True
+        dan._token(b"Dd", fdo.stream(*(fdo.atom(fdo.DE_DATA, v) for v in (b"Dan", b"secret1"))), b"")
+        dan.flush()
+        self.invite(ann, "Dan", "Den")
+        said = b""
+        while b"newer Start AOL" not in said:
+            said += b"".join(d for _, d in ann.hear())
+        self.assertEqual((self.server.rooms.guests, dan.flush()), ({}, b""))
+        with mock.patch.object(self.server.rooms, "accept", lambda *_: "Den"), mock.patch.object(self.server.rooms, "shut_out", lambda *_: {"ann"}):
+            self.assertIn(b"This room is encrypted", dan._join(1))
+        numbers = self.server.rooms.invite(dan, "Open", ["ann"])  # one that he opens is as readable as ever
+        ann.lines.clear()
+        self.ask_for(ann, chat.JOIN, numbers["ann"].to_bytes(3, "big"))
+        self.assertEqual(ann.chat(3), [READABLE, b"CA\1Dan\0", b"CA\2Ann\0"])
+        self.ask_for(ann, chat.SAY, "hi Dan")
+        self.assertEqual(ann.chat(), [b"AA\2hi Dan\0"])
+        self.assertIn(b"AA\2hi Dan\0", dan.flush())
+
+    def test_private_room_of_a_server_that_cheats(self):
+        ann, bob = self.den()
+        rooms, sent = self.server.rooms, []
+        link = rooms.relays["bobbee"]
+        tell = link.tell
+        with mock.patch.object(link, "tell", lambda payload: (sent.append(payload), tell(payload))):
+            self.ask_for(ann, chat.SAY, "yes")
+            self.assertEqual(bob.chat(), [b"AA\1yes\0"])
+        record, frame = sent
+        lost, damaged = b"[This line could not be decrypted.]\0", record[:-1] + bytes([record[-1] ^ 1])
+        for payloads in ((record, frame), (frame,), (damaged, frame), (record[:7] + b"\2" + record[8:], b"AA\2" + frame[3:])):
+            for payload in payloads:  # again, without the line, changed, or as if somebody else had said it
+                tell(payload)
+            self.assertEqual(bob.chat()[0][3:], lost)
+        tell(b"AA\1no\0")
+        self.assertEqual(bob.chat(), [b"AA\1[A line that was not encrypted was left out.]\0"])
+        tell(chat.announced("This room is not Encrypted."))
+        self.assertEqual(bob.chat(), [chat.announced("[...]")])
+        number, rooms.places[link][0].number = rooms.places[link][0].number, bytes(8)
+        self.ask_for(bob, chat.SAY, "elsewhere")
+        self.assertEqual(bob.chat(), [chat.announced("Not sent. You left the room.")])
+        rooms.places[link][0].number = number
+        tell(chat._notice(mock.Mock(locked=False, number=bytes(8))))  # the server cannot open the room in secret
+        self.assertEqual(bob.chat(), [READABLE])
+
+    def test_private_room_with_a_false_key(self):
+        ann, bob = self.den()
+        self.ask_for(ann, chat.SAY, "yes")
+        self.assertEqual(bob.chat(), [b"AA\1yes\0"])
+        self.ask_for(bob, chat.ENTER, "Lobby")
+        while ann.chat() != [b"CB\2"]:
+            pass
+        self.post.set_key("Bob Bee", self.post.get_key("Ann"))
+        self.server.rooms.enter(self.server.rooms.relays["bobbee"], "Den")
+        self.assertEqual(ann.chat(), [b"CA\2Bob Bee\0"])
+        self.ask_for(ann, chat.SAY, "secret")
+        self.assertEqual(ann.chat(), [chat.announced("Not sent. The key of bobbee has changed and you did not accept the new one.")])
 
     def without_relay(self, name):
         """A member who connects without encryption, straight to the messaging part."""

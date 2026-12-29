@@ -91,7 +91,7 @@ class Link:
         self.favorites = favorites or myaol.Favorites()
         self.forum = forum or boards.Boards()
         self.lines = {}          # the lines of the boards window opened last, and what they ask for
-        self.writing = None      # (board, topic or 0) of the message being written for the boards
+        self.writing = None      # (board, topic or 0) of the message being written for the boards, and whether it is a poll
         self.listed_as = []      # (name, people) of the chat rooms listed last
         self.me = None           # what web pages know about this member
         self.draft = None        # the message being sent
@@ -99,6 +99,7 @@ class Link:
         self.records = bytearray()
         self.instant = sealed.Instant(self._to_relay, self._not_sent)
         self.locked = None       # what the relay gave for the message being sent: Sealed, or why it cannot be sent
+        self.line = None         # the same for what was typed in a private room: (number of the room, Sealed), or the reason
         self.locked_name = b""   # the same for the name of its file
         self.sending = None      # (message, lock) that waits for its file
         self.upload = self.download = None
@@ -160,6 +161,14 @@ class Link:
                 self.instant.locked(body, accounts.key(self.name), self.post.get_key(self.name))
             elif kind == sealed.NOT_INSTANT:
                 self.instant.add(body[:8], body[8:].decode("latin-1")[:300])
+            elif kind == sealed.ROOMS:
+                self.rooms.able(self, True)
+            elif kind == sealed.LINE:
+                self.line = body[:sealed.ROOM_SIZE], sealed.Sealed(body[sealed.ROOM_SIZE:])
+                if len(self.line[1].text) != sealed.LINE_SIZE:
+                    raise ValueError("incomplete line")
+            elif kind == sealed.NO_LINE:
+                self.line = body.decode("latin-1")[:200]
         return out + self.flush()
 
     def _keys(self, names: bytes) -> bytes:
@@ -233,6 +242,8 @@ class Link:
             self.post.leave(self.name, self.tell)
         self.tunnel.drop()
         self.rooms.leave(self)
+        if self.name:
+            self.rooms.able(self, False)
 
     def tell(self, payload: bytes):
         """Something happened in this member's chat room or mailbox. Called from any thread."""
@@ -251,7 +262,10 @@ class Link:
         out = b""
         while self.heard:
             payload = self.heard.popleft()
-            out += self._stream(payload[2:], secret=True) if payload[:2] == b"aT" else self._data(payload)
+            if payload[:2] == chat.RELAY:
+                out += payload[2:]
+            else:
+                out += self._stream(payload[2:], secret=True) if payload[:2] == b"aT" else self._data(payload)
         return out
 
     def _messaging(self) -> oscar.Session:
@@ -378,8 +392,7 @@ class Link:
         if token == chat.JOIN:
             return self._join(int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big"))
         if token == chat.SAY:
-            self.rooms.say(self, (self._fields(body)["text"] or [""])[0])
-            return b""
+            return self._say((self._fields(body)["text"] or [""])[0])
         if token == chat.PICKED:
             return self._person((self._fields(body)["text"] or [""])[0])
         if token == chat.WRITE:
@@ -626,6 +639,18 @@ class Link:
         self.record({"dir": "note", "type": "chat room", "payload": name})
         return out + self._stream(windows.close("chatlist")) + self._stream(chat.room_window(name, self.visits, self.rooms.owns(self)))
 
+    def _say(self, text: str) -> bytes:
+        """Something was typed in a chat room. If the room is locked, the relay sent the words before this, and there are none here."""
+        line, self.line = self.line, None
+        if not self.rooms.locked(self) or chat.roll(self.name, text):
+            self.rooms.say(self, text)
+            return b""
+        if isinstance(line, tuple):
+            line = "" if self.rooms.say_locked(self, line[0], self.post.get_key(self.name), line[1]) else "Not sent. You left the room."
+        elif text and not line:
+            line = "Not sent. Your AOL did not lock this."
+        return self._data(chat.announced(line)) if line else b""
+
     def _chat_now(self) -> bytes:
         name, now = self.rooms.somewhere(self, self.limit == "teen"), self.rooms.places.get(self)
         if now and now[0].name == name:
@@ -712,27 +737,33 @@ class Link:
         if self.me.kids:
             return self._stream(windows.page("site", "Message Boards", "The message boards are turned off for this screen name.", (), response_id, height=4))
         forum, hidden = self.forum, sorted(self.hub.denied(self.name))
-        board = forum.find(number) if what in (boards.TOPICS, boards.WRITE, boards.MARK_READ) and number else None
+        board = forum.find(number) if what in (boards.TOPICS, boards.WRITE, boards.POLL, boards.MARK_READ) and number else None
         if what == boards.MARK_READ:
             forum.mark_all(self.name, board.key if board else "")
         if board and what in (boards.TOPICS, boards.MARK_READ):
             return show("board", boards.topics_window(board, forum.topics(self.name, hidden, board.key, page), page, {}, response_id))
         if what in (boards.FIND_NEW, boards.MARK_READ):
             return show("board", boards.topics_window(None, forum.topics(self.name, hidden, page=page, new=True), page, {b.key: b.title for b in forum.all()}))
-        if what in (boards.WRITE, boards.REPLY):
+        if what in (boards.WRITE, boards.POLL, boards.REPLY):
             first = forum.message(next(iter(forum.numbers(number)), 0)) if what == boards.REPLY else None
             if not board and not first:
                 return self._board_note("This topic has been deleted.")
-            self.writing = (first.board, number) if first else (board.key, 0)
+            self.writing = (first.board, number, False) if first else (board.key, 0, what == boards.POLL)
             titles = {b.key: b.title for b in forum.all()}
-            return show("write", boards.write_window(titles.get(self.writing[0], ""), first.title if first else ""))
+            return show("write", boards.write_window(titles.get(self.writing[0], ""), first.title if first else "", self.writing[2]))
+        if what >= boards.VOTE:
+            if forum.message(number, hidden):
+                forum.vote(self.name, number, what - boards.VOTE)
+            what = boards.MESSAGE
+        if what == boards.PICTURE:
+            return self._stream(web.open_browser(f"{web.START}boardpicture?message={number}"))
         if what in (boards.READ, boards.MESSAGE):
             message = forum.message(forum.start(self.name, number, hidden) if what == boards.READ else number, hidden)
             if not message:
                 return self._board_note("This message has been deleted.")
             if message.owner != accounts.key(self.name):  # after an answer, there may be others this member has not read
                 forum.mark(self.name, message.topic, message.number)
-            return show("message", boards.message_window(message, forum.numbers(message.topic, hidden), message.owner == accounts.key(self.name)))
+            return show("message", boards.message_window(message, forum.numbers(message.topic, hidden), message.owner == accounts.key(self.name), forum.votes(self.name, message.number)))
         if what == boards.DELETE:
             return self._board_note("Do you want to delete this message? This cannot be undone. To keep it, close this window.",
                                     [("Delete", boards.ask(boards.DELETE_NOW, number))])
@@ -752,7 +783,8 @@ class Link:
         if not self.writing or self.me.kids:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))  # a second click on Post
         try:
-            number = self.forum.post(self.name, *self.writing, *boards.read_post(body))
+            title, text, choices = boards.read_post(body)
+            number = self.forum.post(self.name, *self.writing[:2], title, text, choices or "" if self.writing[2] else None)
         except boards.Refused as reason:
             return self._board_note(f"Not posted. {reason}")
         except ValueError:
@@ -797,31 +829,41 @@ class Link:
             return say(f"Enter 1 to {chat.MAX_INVITED} screen names and a name for the room.")
         members, me = self.members.load(), accounts.key(self.name)
         guests, away, barred = [], [], self.rooms.barred(self, room)
+        readers, unlocked = self.rooms.shut_out(self, room), []
         for name in people:
             k = accounts.key(name)
             with self.hub.lock:
                 blocked = self.hub.blocks(k, me) or self.hub.blocks(me, k)
             if k in members and k in self.post.online and k not in barred and not blocked and not members[k].get("limit") and k != me:
-                guests.append(k)
+                if readers is None or k in readers:
+                    guests.append(k)
+                else:
+                    unlocked.append(name)
             else:
                 away.append(name)
+        missing = [text + ", ".join(names) for text, names in (
+            ("Not signed on, or cannot be invited: ", away),
+            ("Your private rooms are encrypted. These people must sign on with a newer Start AOL and encryption first: ", unlocked)) if names]
         if not guests:
-            return say("Nobody was invited. These people are not signed on, or cannot be invited: " + ", ".join(away))
+            return say("\n\n".join(["Nobody was invited.", *missing]))
         before, out = self.rooms.places.get(self), self._chat()  # what was said so far belongs to the old window
         numbers = self.rooms.invite(self, room, list(dict.fromkeys(guests)))
         if not numbers:
             return out + say(f"There already is a room called {room}. Choose another name.")
         for k, number in numbers.items():
             if tell := self.post.online.get(k):
-                tell(b"aT" + chat.invitation(self.name, message, room, number))
+                tell(b"aT" + chat.invitation(self.name, message, room, number, readers is not None))
         out += self._stream(fdo.stream(fdo.atom(windows.CONTEXT_RESPONSE, window), fdo.atom(windows.CLOSE), fdo.atom(windows.UPDATE), fdo.atom(fdo.WAIT_OFF)))
         if self.rooms.places.get(self) != before:
             self.visits = (self.visits + 1) & 0xFFFF
             out += self._stream(windows.close("chatroom")) + self._stream(chat.room_window(room, self.visits, self.rooms.owns(self)))
-        return out + (say("Not signed on, or cannot be invited: " + ", ".join(away)) if away else b"")
+        return out + (say("\n\n".join(missing)) if missing else b"")
 
     def _join(self, number: int) -> bytes:
         out, room = self._stream(windows.close(f"invitation{number}")), self.rooms.accept(self, number)
+        readers = self.rooms.shut_out(self, room) if room else None
+        if readers is not None and accounts.key(self.name) not in readers:
+            return out + self._stream(windows.page("buddychat", "Buddy Chat", "This room is encrypted. To enter it, sign on with a newer Start AOL and encryption."))
         return out + (self._enter(room) if room else
                       self._stream(windows.page("buddychat", "Buddy Chat", "Everybody has left this room.")))
 

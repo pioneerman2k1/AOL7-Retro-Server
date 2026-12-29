@@ -141,6 +141,10 @@ class Buddies(unittest.TestCase):
                               (oscar.NOT_DENIED, False), (oscar.ONLY_BUDDIES, True)):
             self.hub.items("Bob Example")[0, 1] = ["", oscar.MODE, tlv(0xCA, bytes([mode]))]
             self.assertEqual(self.hub.blocks("Bob Example", "Ann Example"), blocked, mode)
+        self.hub.items("Bob Example")[0, 2] = ["Ann Example", oscar.DENY, b""]
+        for mode, hidden in ((oscar.NOT_DENIED, {"annexample"}), (oscar.ONLY_BUDDIES, {"annexample"}), (oscar.ALLOW_ALL, set())):  # the name stays in the list
+            self.hub.items("Bob Example")[0, 1] = ["", oscar.MODE, tlv(0xCA, bytes([mode]))]
+            self.assertEqual(self.hub.denied("Bob Example"), hidden, mode)
 
     def test_reports_are_kept_for_the_owner(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -7,9 +7,11 @@ import html
 import json
 import os
 import threading
+import zlib
 from pathlib import Path
 from urllib.parse import urlencode
 
+import boards
 import pages
 import sites
 from accounts import key
@@ -164,6 +166,34 @@ class Me:
                           '<input type="submit" name="do" value="Add"></form>'
                           f"<p><b>The next two weeks</b></p><ul>{coming}</ul>" + (f"<p><b>All dates</b></p><ul>{everything}</ul>" if everything else "")
                           + "<p>When you sign on, AOL shows what is on for today and tomorrow. The owner of the server can read your calendar.</p>")
+
+    def board_image(self, number: int):
+        """The picture of a message this member can see, or None."""
+        return self.boards.picture(number) if self.boards.message(number, sorted(self.hub.denied(self.name))) else None
+
+    def board_picture(self, number: int, query: dict, own: bool, sent) -> bytes:
+        """The picture of a message on the boards. Its writer can change it here: AOL's own window for a message has no place for a file."""
+        note, message = "", self.boards.message(number, sorted(self.hub.denied(self.name)))
+        if not message:
+            return sites.page("Picture", "<p>This message has been deleted.</p>")
+        mine = message.owner == key(self.name)
+        if own and mine and sent is not None:
+            try:
+                self.boards.add_picture(self.name, number, sent)
+                note = "The picture was added."
+            except boards.Refused as reason:
+                note = f"Not added. {reason}"
+        elif own and mine and query.get("do") == ["remove"] and self.boards.remove_picture(number, self.name):
+            note = "The picture was removed."
+        shown = self.boards.picture(number)
+        body = f"<p><b>{html.escape(message.title)}</b>, from {html.escape(message.name)}</p>" + (f"<p><b>{html.escape(note)}</b></p>" if note else "")
+        body += f'<p><img src="boardimage?message={number}&amp;v={zlib.crc32(shown[1])}"></p>' if shown else "<p>There is no picture.</p>"
+        if mine:
+            body += (f'<form action="boardpicture?message={number}" method="post" enctype="multipart/form-data">{"Another picture" if shown else "Picture"}: '
+                     f'<input type="file" name="picture" size="40"> <input type="submit" value="Add"></form><p>GIF or JPEG, up to {boards.MAX_PICTURE // 1024} KB. '
+                     "Members and the server's owner can see it until it is removed.</p>")
+            body += f"<p>{sites.link(f'boardpicture?message={number}&do=remove', 'Remove the picture')}</p>" if shown else ""
+        return sites.page("Picture", body)
 
     def mail_controls(self, query: dict, own: bool) -> bytes:
         for action in ("block", "allow"):

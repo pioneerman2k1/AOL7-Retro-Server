@@ -11,6 +11,7 @@ import threading
 
 import fdo
 import layout
+import sealed
 import services
 import windows
 
@@ -36,6 +37,7 @@ MAX_INVITED = 50  # names in one invitation
 ARRIVED, LEFT, LINE = b"CA", b"CB", b"AA"         # AOL's tokens, each followed by a person's number
 ANNOUNCED = b"Ab"                                 # a line from somebody who is not in the list: name and text
 HOST = "OnlineHost"
+RELAY = b"\0\0"  # in front of what is told to a member's relay, not to AOL (sealed.py)
 ROLL = re.compile(r"(?i)//roll((?:\s*-\s*(?:dice|sides)\s*\d{1,3})*)")
 MOST_DICE, MOST_SIDES = 15, 999                   # as on AOL; two dice with six sides if nothing is said
 TEXT_TAG, PEOPLE_TAG = b"\1\0", b"\1\1"           # where the chat tool expects the text and the list
@@ -84,6 +86,8 @@ class Room:
         self.people = {}  # number -> member
         self.owner = ""   # key of whoever opened it, if it is private
         self.ejected = set()  # keys of those whom only the owner can invite again
+        self.locked = False   # True if only the relays of the people in it can read what is said
+        self.number = secrets.token_bytes(sealed.ROOM_SIZE)  # their relays lock each line for this room
 
     def tell(self, payload: bytes):
         for member in self.people.values():
@@ -101,6 +105,7 @@ class Rooms:
         self.guests = {}  # key of a private room -> keys of those who may enter, as long as it exists
         self.invited = {}  # number of an invitation -> (key of the guest, room)
         self.invitations = 0
+        self.relays = {}  # key of a member -> member, if the relay on their PC can lock lines
 
     def list(self, only_public: bool = False) -> list:
         """(name, people) for every room that is not private, the lobby first even when it is empty."""
@@ -141,8 +146,15 @@ class Rooms:
             if not name:
                 return ""
             room = self.rooms.get(key(name)) or Room(name)
+            able = self.relays.get(key(member.name)) is member
+            if not room.people:
+                room.locked = able and key(name) in self.guests
+            if room.locked and not able:
+                return ""
             number = next(n for n in range(1, MOST + 1) if n not in room.people)
             self.rooms[key(name)] = room
+            if able:
+                member.tell(_notice(room))
             room.tell(ARRIVED + bytes([number]) + _text(member.name))
             for n, other in room.people.items():
                 member.tell(ARRIVED + bytes([n]) + _text(other.name))
@@ -162,6 +174,26 @@ class Rooms:
             else:
                 del self.rooms[key(room.name)]
                 self.guests.pop(key(room.name), None)
+
+    def able(self, member, yes: bool):
+        """Whether this member's relay can lock what is said in private rooms."""
+        with self.lock:
+            if yes:
+                self.relays[key(member.name)] = member
+            elif self.relays.get(key(member.name)) is member:
+                del self.relays[key(member.name)]
+
+    def shut_out(self, member, name: str) -> set | None:
+        """If a private room of this name is locked, or would be if this member opened it: keys of those who could read it. Otherwise None."""
+        with self.lock:
+            room = self.rooms.get(key(name))
+            return set(self.relays) if (room.locked if room else self.relays.get(key(member.name)) is member) else None
+
+    def locked(self, member) -> bool:
+        """Is this member in a room whose lines only the people in it can read?"""
+        with self.lock:
+            room = self.places.get(member, (None, 0))[0]
+            return bool(room) and room.locked
 
     def invite(self, member, name: str, guests: list) -> dict:
         """Open a private room with this member in it, or ask more people in. Returns {key of a guest: number of the
@@ -227,12 +259,25 @@ class Rooms:
         text = clean(text, MAX_LINE)
         with self.lock:
             room, number = self.places.get(member, (None, 0))
-            if room and text:
-                rolled = roll(member.name, text)
+            rolled = roll(member.name, text)
+            if room and text and (rolled or not room.locked):
                 line = announced(rolled) if rolled else LINE + bytes([number]) + _text(text)
                 for other in room.people.values():
                     if key(member.name) not in other.ignored:
                         other.tell(line)
+
+    def say_locked(self, member, number: bytes, public: bytes, line: sealed.Sealed) -> bool:
+        """Pass on a line that the relay of this member locked for each person. False if it is not for this room."""
+        with self.lock:
+            room, place = self.places.get(member, (None, 0))
+            if not room or not room.locked or number != room.number:
+                return False
+            for other in room.people.values():
+                box = line.boxes.get(key(other.name))
+                if box and key(member.name) not in other.ignored:  # nobody has one who came after it was typed
+                    other.tell(RELAY + sealed.record(sealed.HEARD, bytes([place]) + public + line.head + box + line.text))
+                    other.tell(LINE + bytes([place]) + sealed.MARK + b"\0")
+            return True
 
 
 def roll(name: str, text: str) -> str:
@@ -254,6 +299,12 @@ def announced(text: str) -> bytes:
     return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
 
 
+def _notice(room: Room) -> bytes:
+    """The first line of a room, for a relay: it writes there whether the room is encrypted."""
+    parts = HOST.encode(), sealed.MARK + bytes([room.locked]) + room.number
+    return ANNOUNCED + b"".join(bytes([len(part) + 2, 0, 0]) + part for part in parts)
+
+
 def _text(text: str) -> bytes:
     return text.encode("latin-1", "replace") + b"\0"
 
@@ -272,8 +323,10 @@ def read_invitation(body: bytes) -> tuple:
     return [name for name in names if name], clean(fields.get(2, ""), MAX_LINE), clean(fields.get(5, ""), MAX_NAME), window
 
 
-def invitation(sender: str, message: str, room: str, number: int) -> bytes:
-    text = f"{sender} invites you to a private chat room.\n\n{message} {room}\n\nWhat is said in chat rooms is not encrypted: the owner of the server can read it."
+def invitation(sender: str, message: str, room: str, number: int, locked: bool = False) -> bytes:
+    readers = ("What is said in this room is encrypted: only the people in it can read it." if locked
+               else "What is said in this room is not encrypted: the owner of the server can read it.")
+    text = f"{sender} invites you to a private chat room.\n\n{message} {room}\n\n{readers}"
     return windows.page(f"invitation{number}", "Buddy Chat Invitation", text, [("Go", JOIN + number.to_bytes(3, "big"))])
 
 

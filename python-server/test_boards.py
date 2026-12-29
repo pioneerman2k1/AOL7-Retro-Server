@@ -1,3 +1,4 @@
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,15 @@ from test_chat import AnyMember
 from test_web import get
 
 GAMES = windows.number("games")
+GIF = (Path(boards.__file__).parent / "pictures" / "h_chat.gif").read_bytes()
+
+
+def segment(kind: int, data: bytes) -> bytes:
+    return bytes([0xFF, kind]) + (len(data) + 2).to_bytes(2, "big") + data
+
+
+JFIF, SIZE, SCAN = segment(0xE0, b"JFIF\0"), segment(0xC0, b"\x08\0\x10\0\x20\3"), segment(0xDA, b"\3") + b"pixels\xff\0"
+JPEG = b"\xff\xd8" + JFIF + SIZE + SCAN + b"\xff\xd9"
 
 
 class StoreTests(unittest.TestCase):
@@ -92,6 +102,72 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.topics("Cat"), [])
         self.assertFalse(self.boards.keeps("Cat"))  # the topic is gone, and what was known of its readers
 
+    def test_votes(self):
+        one = self.boards.post("Ann", "games", 0, "Best game?", "", " Chess \r\nGo\r\n\r\nChess\r\nLudo")
+        self.assertEqual(self.boards.message(one).poll, "Chess\nGo\nLudo")
+        for name, choice in (("Ann", 1), ("Bob", 1), ("bob", 0), ("Cat", 1), ("Cat", 3), ("Dan", -1)):
+            self.boards.vote(name, one, choice)
+        self.assertEqual(self.boards.votes("Bob", one), ({0: 1, 1: 2}, 0))
+        self.assertEqual(self.boards.votes("Dan", one)[1], None)
+        two = self.boards.post("Bob", "games", self.boards.message(one).topic, "", "nice")
+        self.boards.vote("Ann", two, 0)  # not a poll
+        self.assertEqual(self.boards.votes("Ann", two), ({}, None))
+        self.assertTrue(self.boards.keeps("Cat"))
+        self.boards.forget("Cat")
+        self.assertFalse(self.boards.keeps("Cat"))
+        self.boards.remove(one)
+        self.assertEqual(self.boards.votes("Ann", one), ({}, None))
+        for poll in ("", "one", "x\nx", "\n".join("abcdefghi"), "ok\n" + "x" * 41):
+            with self.assertRaises(boards.Refused):
+                self.boards.post("Ann", "games", 0, "Best?", "", poll)
+
+    def test_pictures(self):
+        one = self.boards.post("Ann", "games", 0, "Chess", "Look")
+        self.assertFalse(self.boards.message(one).picture)
+        self.boards.add_picture("ann", one, GIF)
+        self.assertEqual((self.boards.picture(one), self.boards.message(one).picture), (("gif", GIF), True))
+        self.boards.add_picture("Ann", one, JPEG)
+        self.assertEqual(self.boards.picture(one), ("jpeg", JPEG))
+        with self.assertRaises(boards.Refused):
+            self.boards.add_picture("Bob", one, GIF)
+        self.assertFalse(self.boards.remove_picture(one, "Bob"))
+        self.assertTrue(self.boards.remove_picture(one, "Ann"))
+        self.boards.add_picture("Ann", one, GIF)
+        with mock.patch.object(boards, "MOST_PICTURES", 1):
+            self.boards.add_picture("Ann", one, JPEG)  # in place of the old one
+            two = self.boards.post("Ann", "games", 1, "", "More")
+            with self.assertRaises(boards.Refused):
+                self.boards.add_picture("Ann", two, GIF)
+        self.boards.remove(one)
+        self.assertIsNone(self.boards.picture(one))
+
+    def test_what_is_taken_out_of_pictures(self):
+        secret = segment(0xE1, b"Exif where it was taken") + segment(0xFE, b"a comment")
+        self.assertEqual(boards.checked(b"\xff\xd8" + JFIF + secret + SIZE + SCAN + b"\xff\xd9<script>"), ("jpeg", JPEG))
+        comment = b"\x21\xfe\x09a comment\0"
+        at = 13 + 3 * 2 ** ((GIF[10] & 7) + 1)
+        self.assertEqual(boards.checked(GIF[:at] + comment + GIF[at:] + b"<script>"), ("gif", GIF))
+        for bad in (b"", b"BM bitmap", b"<html>", GIF[:200], GIF[:6], GIF[:at] + b";", JPEG[:-2], JPEG[:9], b"\xff\xd8\xff\xe0\0\0" * 9, b"\xff\xd8" + SCAN + b"\xff\xd9",
+                    GIF[:6] + b"\xff\x7f" + GIF[8:], GIF + bytes(boards.MAX_PICTURE)):
+            with self.assertRaises(boards.Refused, msg=bad[:20]):
+                boards.checked(bad)
+        for size in range(len(GIF)):  # wherever it is cut, there is an answer
+            with self.assertRaises(boards.Refused):
+                boards.checked(GIF[:size])
+
+    def test_boards_from_before_polls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "b.db")
+            db = sqlite3.connect(file)
+            db.executescript("create table topic (id integer primary key autoincrement, board text, title text);"
+                             "create table message (id integer primary key autoincrement, topic integer, owner text, name text, written integer, text text);"
+                             "insert into topic values (1, 'games', 'Chess'); insert into message values (1, 1, 'ann', 'Ann', 5, 'old')")
+            db.close()
+            for _ in range(2):
+                kept = boards.Boards(file)
+                self.assertEqual(kept.message(1)[7:], ("old", "", False))
+                kept.db.close()
+
     def test_the_owners_tool(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder, "b.db")
@@ -102,6 +178,16 @@ class StoreTests(unittest.TestCase):
             kept.post("Bob", "games", 1, "", "I do")
             self.assertIn("1: [games] Chess (2 messages, last by Bob", run("list").stdout)
             self.assertIn("Who plays?", run("show", "1").stdout)
+            kept.add_picture("Ann", one, GIF)
+            poll = kept.post("Ann", "games", 0, "Best?", "", "Chess\nGo")
+            kept.vote("Bob", poll, 1)
+            self.assertIn("[0] Chess\n[1] Go", run("show", "2").stdout)
+            self.assertEqual(run("remove-topic", "2").stdout.strip(), "done")
+            self.assertIn(f"boards.py picture {one}", run("show", "1").stdout)
+            saved = subprocess.run([sys.executable, boards.__file__, "picture", str(one), "--file", str(file)], cwd=folder, capture_output=True, text=True, timeout=30)
+            self.assertEqual((saved.stdout.strip(), Path(folder, f"picture-{one}.gif").read_bytes()), (f"saved as picture-{one}.gif", GIF))
+            self.assertEqual(run("remove-picture", str(one)).stdout.strip(), "done")
+            self.assertIn("no picture", run("picture", str(one)).stderr)
             self.assertEqual(run("remove", str(one)).stdout.strip(), "done")
             self.assertEqual(self.topics_of(kept), 1)
             self.assertEqual(run("remove-topic", "1").stdout.strip(), "done")
@@ -140,8 +226,8 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(numbers, list(range(numbers[0], numbers[0] + len(numbers))) if numbers else [])
         return sent
 
-    def write(self, link, text, title=None):
-        fields = [(boards.TITLE_TAG, title)] * (title is not None) + [(boards.TEXT_TAG, text)]
+    def write(self, link, text, title=None, choices=None):
+        fields = [(boards.TITLE_TAG, title)] * (title is not None) + [(boards.TEXT_TAG, text)] + [(boards.CHOICES_TAG, choices)] * (choices is not None)
         body = fdo.stream(*(a for tag, value in fields for a in (
             fdo.atom(windows.CONTEXT_TAG, b"\0\0" + tag), fdo.atom(fdo.DE_DATA, value.encode("latin-1")), fdo.atom(windows.END_CONTEXT, b"\0\0" + tag))))
         out = b""
@@ -170,6 +256,67 @@ class WindowTests(unittest.TestCase):
         self.assertIn(b"Message 2 of 2", self.write(bob, "Me too"))
         self.assertIn(b"no new posts", self.ask(bob, boards.FIND_NEW))
         self.assertIn(b"Me too", self.ask(ann, boards.READ, topic))
+
+    def test_a_poll(self):
+        ann, bob = self.join("Ann"), self.join("Bob Bee")
+        self.assertIn(b"\x06Create Poll", ann._open("games board"))
+        self.assertIn(b"Choices, 2 to 8", self.ask(ann, boards.POLL, GAMES))
+        self.assertIn(b"Enter 2 to 8", self.write(ann, "", "Best game?"))
+        got = self.write(ann, "", "Best game?", "Chess\r\nGo")
+        self.assertIn(b"0 votes so far", got)
+        number = self.forum.topics("")[0].last
+        self.assertIn(fdo.atom(windows.SEND_TOKEN_ARG, boards.ask(boards.VOTE + 1, number)), got)
+        self.assertIn(b"Go: 1 (your vote)", self.ask(bob, boards.VOTE + 1, number))
+        self.assertIn(b"1 vote so far", self.ask(ann, boards.MESSAGE, number))
+        got = self.ask(bob, boards.VOTE, number)
+        self.assertIn(b"Chess: 1 (your vote)", got)
+        self.assertIn(b"Go: 0", got)
+        self.assertIn(b"has been deleted", self.ask(bob, boards.VOTE, 99))
+        self.ask(ann, boards.WRITE, GAMES)
+        self.write(ann, "plain", "No poll", "Chess\r\nGo")  # fields that this window does not have
+        self.assertEqual(self.forum.message(self.forum.topics("")[0].last).poll, "")
+        self.limits["bobbee"] = "kids"
+        self.ask(self.join("Bob Bee"), boards.VOTE + 1, number)
+        self.assertEqual(self.forum.votes("Bob Bee", number), ({0: 1}, 0))
+
+    def test_a_picture(self):
+        ann, bob = self.join("Ann"), self.join("Bob Bee")
+        self.ask(ann, boards.WRITE, GAMES)
+        self.assertIn(b"Add Picture", self.write(ann, "Look", "Chess <club>"))
+        number = self.forum.topics("")[0].last
+        self.assertNotIn(b"Picture", self.ask(bob, boards.MESSAGE, number))
+        address = f"{web.START}boardpicture?message={number}"
+        self.assertIn(address.encode(), self.ask(ann, boards.PICTURE, number))
+        page = web.Web()
+
+        def send(link, data, referer=address):
+            body = b'--XYZ\r\nContent-Disposition: form-data; name="picture"; filename="C:\\a.gif"\r\nContent-Type: image/gif\r\n\r\n' + data + b"\r\n--XYZ--\r\n"
+            head = f"POST {address} HTTP/1.0\r\nReferer: {referer}\r\nContent-Type: multipart/form-data; boundary=XYZ\r\nContent-Length: {len(body)}\r\n\r\n"
+            self.assertTrue(web.whole(head.encode() + body))
+            return page.answer(head.encode() + body, link.me)
+
+        self.assertIn(b"There is no picture", page.answer(get(address), ann.me))
+        self.assertIn(b"There is no picture", send(ann, GIF, "http://elsewhere.test/"))
+        self.assertIn(b"There is no picture", send(bob, GIF))
+        self.assertIn(b"Only GIF and JPEG", send(ann, b"BM"))
+        self.assertIn(b"Choose a picture", send(ann, b""))
+        got = send(ann, GIF)
+        self.assertIn(b"The picture was added", got)
+        self.assertIn(b"Chess &lt;club&gt;", got)
+        self.assertIn(b"See Picture", self.ask(bob, boards.MESSAGE, number))
+        image = get(address.replace("boardpicture", "boardimage"))
+        self.assertEqual(page.answer(image, bob.me).partition(b"\r\n\r\n")[2], GIF)
+        self.assertNotIn(b"<form", page.answer(get(address), bob.me))
+        self.assertIn(b"boardimage", page.answer(get(address + "&do=remove", f"Referer: {address}"), bob.me))
+        bob.me.kids = True
+        self.assertNotIn(GIF, page.answer(image, bob.me))
+        bob.me.kids = False
+        with mock.patch.object(self.hub, "denied", lambda name: {"ann"}):
+            self.assertNotIn(GIF, page.answer(image, bob.me))
+            self.assertIn(b"deleted", page.answer(get(address), bob.me))
+        self.assertIn(b"was removed", page.answer(get(address + "&do=remove", f"Referer: {address}"), ann.me))
+        for wrong in ("x", "", "99", "9" * 30):
+            self.assertIn(b"deleted", page.answer(get(f"{web.START}boardpicture?message={wrong}"), ann.me))
 
     def test_long_message_in_pieces(self):
         ann, a, text = self.join("Ann"), fdo.atom, "I play chess. " * 100

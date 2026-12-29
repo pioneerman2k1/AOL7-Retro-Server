@@ -289,7 +289,7 @@ class Web:
                     return reply(200, "OK", {"content-type": "text/plain", "x-iamaze-pipe-status": "ok"}, TO_CALENDAR.encode())
                 return reply(200, "OK", {"content-type": "text/html"}, b"<html></html>")
             if host == urlsplit(START).hostname:
-                return self._own(url, headers.get("referer", ""), member)
+                return self._own(url, headers.get("referer", ""), member, headers.get("content-type", "") if method == "POST" else "", body)
             if self.mode == OFF:
                 raise Problem("Web sites are turned off on this server.")
             if member and member.kids and not self._for_kids(url, headers.get("referer", "")):
@@ -310,8 +310,8 @@ class Web:
         allowed = sites.directory.load().for_kids
         return allowed(urlsplit(url).hostname) or bool(PARTS.search(urlsplit(url).path)) and allowed(urlsplit(referer).hostname or "")
 
-    def _own(self, url: str, referer: str, member) -> bytes:
-        """The pages this server makes itself."""
+    def _own(self, url: str, referer: str, member, kind: str = "", body: bytes = b"") -> bytes:
+        """The pages this server makes itself. ``kind`` and ``body``: of a form with a file."""
         parts, found = urlsplit(url), sites.directory.load()
         name, query = parts.path.strip("/").lower(), parse_qs(parts.query, keep_blank_values=True, encoding="latin-1")
         note = f"<p>{html.escape(about(self.mode))}</p>"
@@ -321,6 +321,14 @@ class Web:
             page = member.profile(query, referer.startswith(START))
         elif name in ("calendar", "mailcontrols") and member:
             page = (member.calendar if name == "calendar" else member.mail_controls)(query, referer.startswith(START))
+        elif name in ("boardpicture", "boardimage") and member and member.boards and not member.kids:
+            number = query.get("message", [""])[0]
+            number = int(number) if re.fullmatch(r"\d{1,9}", number) else 0
+            if name == "boardimage":
+                if not (found := member.board_image(number)):
+                    return reply(404, "Not Found", {}, b"")
+                return reply(200, "OK", {"content-type": f"image/{found[0]}", "cache-control": "no-cache"}, found[1])
+            page = member.board_picture(number, query, referer.startswith(START), sent_file(kind, body))
         elif name in landing.PAGES:
             page = landing.page(name, START)
         elif name == "money" and (symbol := re.sub(r"[^A-Z0-9.^-]", "", query.get("s", [""])[0].upper())[:10]):
@@ -531,6 +539,16 @@ def parse(request: bytes):
             raise Problem("This server only opens web sites on the usual ports.")
         url = parts._replace(netloc=parts.netloc.rpartition("@")[2], fragment="").geturl()
     return method, url, {k: v for k, v in headers.items() if k in PASS_ON}, body
+
+
+def sent_file(kind: str, body: bytes):
+    """The bytes of the file in a form, or None if no form was sent."""
+    mark = re.search(r'(?i)^multipart/form-data;.*boundary="?([^";]{1,200})', kind)
+    for part in body.split(b"--" + mark[1].encode("latin-1"))[1:] if mark else ():
+        head, _, data = part.partition(b"\r\n\r\n")
+        if b"filename=" in head:
+            return data[:-2]  # without the end of its last line
+    return None
 
 
 def whole(request: bytes) -> bool:

@@ -117,7 +117,7 @@ folder; the text of instant messages is never saved. **Setup**, then **Preferenc
 
 **Buddy Chat** in the Buddy List invites people to a private room, which only they can enter and
 which is not in the list of rooms. Whoever opened it has an **Eject** button there; the person removed can only come back
-if the owner invites them again.
+if the owner invites them again. With encryption (section 6) the server cannot read what is said there.
 
 **How many members.** At most 300 connections at a time, one for each member who is signed on. Whoever comes after that is
 disconnected and can try again later. The limit is `MAX_CONNECTIONS` in `server.py`. It was tried with 200 at once, not with 300. Do not
@@ -167,12 +167,18 @@ people when one of the two has blocked the other. Kids' accounts cannot search.
 characters, which stay until they are deleted. A topic opens at the first message you have not read, and **Find New** lists all
 topics with new ones. The boards are in `boards.txt`: change it as you like, no restart needed. Channels such as Games link to theirs.
 
+**Create Poll** starts a subject with 2 to 8 choices: a double click on one votes, and each member has one vote, which can be changed. Others see only
+the totals, but `boards.db` holds who voted for what. **Add Picture**, under your own message, opens a page in AOL's browser to choose a GIF or JPEG
+of up to 200 KB. Each member can have 30.
+
 Members can delete their own messages. You can delete any, also while the server runs:
 
     python boards.py list
     python boards.py show <topic number>
     python boards.py remove <message number>
     python boards.py remove-topic <topic number>
+    python boards.py picture <message number>          saves its picture here, to look at it
+    python boards.py remove-picture <message number>
 
 Messages from people a member has blocked by name are hidden from that member. Kids' accounts cannot open the boards. A member can write
 10 messages in 10 minutes. Everything is kept in `boards.db`, readable for you, with how far each member has read each topic.
@@ -246,14 +252,18 @@ encryption, and ends when AOL is closed.
 
 Only port 5191 is encrypted. Do not open port 5190 to the internet.
 
-### Mail and instant messages the server cannot read
+### Mail, instant messages and private rooms the server cannot read
 
-People set up this way also get encrypted mail and instant messages, with nothing to click. The words are
+People set up this way also get encrypted mail, instant messages and private chat rooms, with nothing to click. The words are
 locked on the sender's computer and opened on the receiver's, and so are files attached to mail. Whoever runs the server
 sees who writes to whom, when, and how much, but not the words, the files or their names.
 
 - **Everyone needs it.** A message to someone who never signed on this way is refused, not sent readable. One
   from someone who does not have it starts with "Not encrypted".
+- **Private rooms.** A room opened with **Buddy Chat** is encrypted if the person who opened it is set up this way, and then only others who are
+  can enter. The first line in the room says whether it is. The server still sees who is there, when somebody writes, the name of the room and
+  the text of the invitation. Rooms that anyone can enter, such as the Lobby, are not encrypted.
+- **Same version.** Private rooms need the newest `aol7patch.exe`: older ones encrypt only mail and instant messages.
 - **Keep a copy of your key.** It is made at the first sign-on and kept in the folder `mailkeys` in AOL's folder.
   Without it, mail you received can never be read again, by anyone. Copy the folder to a floppy or CD, and
   to a new computer before the first sign-on there. Undo in the setup program leaves it alone.
@@ -264,7 +274,7 @@ What it does not do:
 
 - Mail to an internet address (with an @) leaves readable. One mail cannot go to both members and the internet.
 - Somebody who receives a file could, together with the server's owner, swap it for others who got the same mail.
-- Chat rooms, message boards, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
+- Chat rooms that anyone can enter, message boards, web pages, buddy lists, profiles and away messages are encrypted only on the way. The server can read them.
 - Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
 - Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
   not trust your life to it. A server changed by a dishonest owner could also show members a false window.

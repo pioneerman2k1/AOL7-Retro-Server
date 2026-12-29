@@ -182,23 +182,23 @@ class Hub:
         return True
 
     def denied(self, owner: str) -> set:
-        """Keys of the people this member has blocked by name."""
+        """Keys of the people this member has blocked by name. AOL keeps the names when blocking is turned off."""
         with self.lock:
-            return {key(name) for name, kind, _ in self.items(owner).values() if kind == DENY}
+            return set() if self._mode(owner) == ALLOW_ALL else {key(name) for name, kind, _ in self.items(owner).values() if kind == DENY}
+
+    def _mode(self, owner: str) -> int:
+        setting = next((dict(read_tlvs(data)).get(0xCA) for _, kind, data in reversed(self.items(owner).values()) if kind == MODE), b"")
+        return setting[0] if setting else NOT_DENIED
 
     def blocks(self, owner: str, other: str) -> bool:
         """Has ``owner`` chosen not to be reached by ``other``?"""
         names = {kind: set() for kind in (BUDDY, PERMIT, DENY)}
-        mode = NOT_DENIED
-        for name, kind, data in self.items(owner).values():
+        for name, kind, _ in self.items(owner).values():
             if kind in names:
                 names[kind].add(key(name))
-            elif kind == MODE:
-                setting = dict(read_tlvs(data)).get(0xCA, b"")
-                mode = setting[0] if setting else mode
         k = key(other)
         return {ALLOW_ALL: False, BLOCK_ALL: True, ONLY_PERMITTED: k not in names[PERMIT],
-                ONLY_BUDDIES: k not in names[BUDDY]}.get(mode, k in names[DENY])
+                ONLY_BUDDIES: k not in names[BUDDY]}.get(self._mode(owner), k in names[DENY])
 
 
 class Session:

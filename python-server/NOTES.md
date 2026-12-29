@@ -186,6 +186,10 @@ The list looks like the board of the Radio@AOL Beta Test in a picture of AOL 7.0
 Columns in a list are a tab character in the line and (16,18) with the place of the column. A button cannot start the request of the chosen line,
 but it can send the line's words: `zD`. The server looks them up in the window it sent last, so equal lines get a number.
 
+Polls and pictures are additions of this server. No source was found that shows either on a board of AOL 7.0, and the program's own form 200065
+has only a subject and a text. A poll is a list whose lines vote. A picture is added and shown in AOL's browser, which can send files and knows
+GIF and JPEG. `boards.checked` takes comments and what a camera wrote (Exif) out of it.
+
 Only the US build has AOL's own room window (form 2cd282), so the server sends its own.
 
 ## Mail
@@ -294,12 +298,19 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - Every locked message names the sender's whole key (version 2 in `seal.c`), so the server cannot pass off part of another
   key as theirs, not even the first time two people write. Version 1 did not, and is no longer opened.
 - An unlocked message is shown only if it starts with the exact words "[Not encrypted]", which the server adds.
+- Private chat rooms (Buddy Chat): the relay locks each line for everybody in the room, one box each as in mail, and always with
+  the same size. "Everybody" are those whose arrival the server announced with `CA`, so whoever can read is in the list on the screen.
+  Keys are asked for once per arrival. A line carries the number of the room and counts up, so one that comes twice or from another room is not shown.
+  The relay itself writes whether a room is encrypted, in the place of a mark in the first line (`Ab`), and only that makes it stop locking.
+  `//roll` alone leaves readable, because the server rolls. The first person's relay decides: without one the room is readable, and
+  AOL says so. The server knows who is in a room, when they write, the room's name and the text of the invitation. It can hold lines back.
+  Each line costs the sender three curve operations and one ML-KEM operation per person, so a full room is slow on a slow PC.
 - Tested on Windows 98 with both builds: sign-on, locked mail and instant messages both ways. The recorded traffic (mail)
   and the running server's memory (instant messages) held no readable words.
 - Opening a mail in a list costs one key operation each, so a full mailbox may take a while on a slow PC.
 
 ## Next
-- Chat rooms could be locked too, but everyone in the room needs the key, and it must change when people come and go.
+- Rooms that anyone can enter are readable by the server: it could enter them as well.
 - Profiles and away messages are readable by the server.
 - The web: no typed `https://` addresses, forms on saved pages, or files over 4 MB. Tested in AOL with recorded pages of
   both kinds (2001 and today's); fetching them was tested apart from it.

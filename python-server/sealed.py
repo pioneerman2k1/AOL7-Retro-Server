@@ -1,4 +1,4 @@
-"""Mail and instant messages that only their receivers can read, for members whose AOL connects through the relay on their own PC.
+"""Mail, instant messages and private chat rooms that only their receivers can read, for members whose AOL connects through the relay on their own PC.
 
 The relay (setup-tool/mail98.c) locks subject and text before they leave the PC and opens them
 just before AOL shows them. This server only keeps or passes them on, and hands out everyone's public key.
@@ -9,12 +9,15 @@ AOL = b"\0"  # AOL's own traffic
 KEY, ASK, MESSAGE, REFUSE = b"P", b"Q", b"M", b"X"  # from the relay
 INSTANT, NOT_INSTANT = b"I", b"Y"  # both ways; from the relay
 OUTSIDE = b"O"  # from the relay, in place of MESSAGE: subject, name of the file and text of a mail to the internet, readable
+ROOMS, LINE, NO_LINE = b"V", b"R", b"W"  # from the relay: it can lock chat rooms; a line, or why there is none
+HEARD = b"L"  # to the relay: a line, just before the frame in which its words are marked
 NAME, KEYS, HEAD, TEXT = b"N", b"K", b"S", b"B"     # to the relay
 FILE_NAME, FILE, FILE_TAG = b"A", b"F", b"G"  # an attached file: FILE_NAME both ways, FILE from the relay is bytes, to it the tag
 ALIVE = b"H"  # to the relay, every BEAT seconds: once it misses a few, it signs AOL off
 BEAT = 30
 
 PUBLIC_SIZE, HEAD_SIZE, BOX_SIZE, NAME_SIZE, TAG_SIZE = 1216, 281, 1168, 32, 16
+ROOM_SIZE, LINE_SIZE = 8, 256 + 16  # the number of a room; a locked line
 FILE_NAME_SIZE, FILE_TAG_SIZE = 128 + 16, 32
 MAX_PEOPLE = 51
 MAX_RECORD = 512 * 1024
