@@ -1,6 +1,10 @@
 Help
 Press Ctrl+K, type a keyword, and press Enter.
 
+In an instant message, Enter starts a new line. Click Send or press Ctrl+Enter to send it.
+
+For your own away messages, click Away Message in the Buddy List and choose Set Up Away Messages. If there is no menu, you signed on as Guest: sign off and choose your own name in the list.
+
 Keyword: keywords shows every web site and channel, such as nick, kids, games, radio, shopping and quotes.
 
 Other keywords on this server:

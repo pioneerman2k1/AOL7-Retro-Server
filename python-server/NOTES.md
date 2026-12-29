@@ -313,6 +313,7 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - The server sends a sign of life every 30 seconds. After 100 seconds without one, the relay signs AOL off with `XS`.
 - cifra, the library with ChaCha20-Poly1305, adds 16 zeros of padding where the standard adds none (lengths that are a multiple
   of 16). That is as safe, but other libraries cannot open these messages: `unlock.py` does the same.
+- `icons.c`: keeps AOL's own shortcuts (to `aol.exe` and `aoltray.exe` in the chosen folder) and puts Start AOL in their place.
 - `im98.c`: instant messages. They sit in TCP packets inside AOL's connection, which must keep their size. So the relay
   blanks the words there and sends them locked just before; the other relay puts them back in the same place.
   Packets that come again are blanked or repeated from memory, and anything damaged is blanked. Field types and

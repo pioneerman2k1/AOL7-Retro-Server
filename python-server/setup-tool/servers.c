@@ -42,6 +42,14 @@ API int load_servers(const char *path, char list[][16]) {
     return count < 0 ? 0 : count;
 }
 
+/* Whether the box for the dial-up sounds is ticked: for a new AOL yes, for one that was set up before as it is now. */
+API BOOL wants_sounds(const char *folder) {
+    char path[MAX_PATH + 32];
+    if (!*folder || lstrlen(folder) > 200) return TRUE;
+    join(path, folder, SERVERS_FILE);
+    return GetFileAttributes(path) == 0xFFFFFFFF || has_sounds(folder);
+}
+
 static BOOL save_servers(const char *path, char list[][16], int count) {
     char text[MAX_SERVERS * 18 + 1];
     int i;

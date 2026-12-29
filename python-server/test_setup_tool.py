@@ -147,6 +147,85 @@ class SetupToolTests(unittest.TestCase):
         self.assertIsNone(self.keep())
         self.assertEqual(self.contents(), before)
 
+    def shortcut(self, path, target):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.assertTrue(self.tool.make_shortcut(os.fsencode(path), os.fsencode(target), os.fsencode(target.parent), os.fsencode(target)))
+
+    def opens(self, path):
+        target = ctypes.create_string_buffer(260)
+        return Path(os.fsdecode(target.value)).name if self.tool.shortcut_target(os.fsencode(path), target) else None
+
+    def icons(self):
+        """A PC with AOL's shortcuts and others. Returns the folder of its menus."""
+        for name in ("aol.exe", "aoltray.exe", "aol7start.exe", "other.exe"):
+            (self.aol / name).write_bytes(b"program")
+        second = self.aol / "AOL 6" / "aol.exe"
+        second.parent.mkdir()
+        second.write_bytes(b"program")
+        menu = self.aol / "menu"
+        self.shortcut(menu / "America Online 7.0.lnk", self.aol / "aol.exe")
+        self.shortcut(menu / "Programs" / "America Online" / "America Online 7.0.lnk", self.aol / "aol.exe")
+        self.shortcut(menu / "Programs" / "America Online" / "System Information.lnk", self.aol / "other.exe")
+        self.shortcut(menu / "Programs" / "StartUp" / "Tray Icon.lnk", self.aol / "aoltray.exe")
+        self.shortcut(menu / "Programs" / "AOL 6.lnk", second)
+        (menu / "broken.lnk").write_bytes(b"no shortcut")
+        return menu
+
+    def replace(self, menu, deep=8):
+        return self.tool.replace_shortcuts(os.fsencode(self.aol), os.fsencode(menu), deep)
+
+    def test_start_aol_replaces_the_icons(self):
+        menu = self.icons()
+        before = self.contents()
+        for _ in range(2):  # the second time there is nothing to do
+            self.assertTrue(self.replace(menu))
+            self.assertEqual({str(p.relative_to(menu)): self.opens(p) for p in menu.rglob("*.lnk")}, {
+                "Start AOL.lnk": "aol7start.exe", r"Programs\America Online\Start AOL.lnk": "aol7start.exe",
+                r"Programs\America Online\System Information.lnk": "other.exe", r"Programs\AOL 6.lnk": "aol.exe", "broken.lnk": None})
+            self.assertEqual(len(list((self.aol / "aol7icons").iterdir())), 6)
+        self.assertTrue(self.tool.restore_shortcuts(os.fsencode(self.aol)))
+        self.assertEqual(self.contents(), before)
+        self.assertFalse((self.aol / "aol7icons").exists())
+        self.assertTrue(self.tool.restore_shortcuts(os.fsencode(self.aol)))
+
+    def test_only_this_folder(self):
+        menu = self.icons()
+        self.assertTrue(self.replace(menu, 0))
+        self.assertTrue((menu / "Start AOL.lnk").exists())
+        self.assertTrue((menu / "Programs" / "America Online" / "America Online 7.0.lnk").exists())
+
+    def test_offer_of_windows_98(self):
+        menu, offer = self.icons(), self.aol / "Online Services" / "AOL" / "AOLSETUP.EXE"
+        offer.parent.mkdir(parents=True)
+        offer.write_bytes(b"program")
+        for place in (menu, menu / "Programs" / "Online Services"):
+            self.shortcut(place / "America Online.lnk", offer)
+        self.shortcut(menu / "Free Trial.lnk", offer)
+        before = self.contents()
+        self.assertTrue(self.replace(menu))  # as the Start menu: the folder with offers stays
+        self.assertTrue((menu / "America Online.lnk").exists())
+        self.assertTrue(self.replace(menu, 0))  # as the desktop
+        self.assertFalse((menu / "America Online.lnk").exists())
+        self.assertFalse((menu / "Free Trial.lnk").exists())
+        self.assertTrue((menu / "Programs" / "Online Services" / "America Online.lnk").exists())
+        self.assertTrue(self.tool.restore_shortcuts(os.fsencode(self.aol)))
+        self.assertEqual(self.contents(), before)
+
+    def test_icons_that_changed_meanwhile(self):
+        menu = self.icons()
+        self.shortcut(menu / "Programs" / "America Online" / "Start AOL.lnk", self.aol / "other.exe")  # the player's own
+        self.assertTrue(self.replace(menu))
+        self.assertEqual(self.opens(menu / "Programs" / "America Online" / "Start AOL.lnk"), "other.exe")
+        self.shortcut(menu / "America Online 7.0.lnk", self.aol / "aol.exe")  # AOL was installed again
+        self.assertTrue(self.replace(menu))
+        self.assertFalse((menu / "America Online 7.0.lnk").exists())
+        shutil.rmtree(menu / "Programs" / "StartUp")
+        self.assertFalse(self.tool.restore_shortcuts(os.fsencode(self.aol)))  # nowhere to put it, so it is not lost
+        self.assertEqual(self.opens(next((self.aol / "aol7icons").glob("*.lnk"))), "aoltray.exe")
+        self.assertEqual(self.opens(menu / "America Online 7.0.lnk"), "aol.exe")
+        self.assertFalse((menu / "Start AOL.lnk").exists())
+        self.assertEqual(self.opens(menu / "Programs" / "America Online" / "Start AOL.lnk"), "other.exe")
+
     def test_hosts_file_that_is_right_is_not_written(self):
         after = self.change(b"127.0.0.1 localhost\r\n", b"192.0.2.10")
         with open(self.hosts, "rb"):  # cannot be replaced now
@@ -243,6 +322,19 @@ class SetupToolTests(unittest.TestCase):
                 self.assertEqual(self.contents(), after)
                 self.assertIsNone(self.sounds(None))
                 self.assertEqual(self.contents(), before)
+
+    def test_sounds_are_on_unless_turned_off(self):
+        wants = lambda: bool(self.tool.wants_sounds(os.fsencode(self.aol)))
+        self.install(self.script_runner(0x8000))
+        self.assertTrue(wants() and self.tool.wants_sounds(b""))
+        kept = self.aol / "aol7servers.txt"
+        kept.write_bytes(b"192.0.2.10\r\n")  # set up without them
+        self.assertFalse(wants())
+        self.assertIsNone(self.sounds())
+        self.assertTrue(wants())
+        self.assertIsNone(self.sounds(None))
+        kept.unlink()  # Undo
+        self.assertTrue(wants())
 
     def test_sounds_refuse_unknown_files(self):
         runner = self.script_runner()

@@ -32,8 +32,9 @@ If you start the server with other places for these files, give `accounts.py` th
 A new member finds a first mail, so AOL says "You've Got Mail" at the first sign-on. Its words are in `welcomemail.txt`: the first line is the
 subject, `{name}` becomes the screen name. Change it as you like before you create accounts; if the file is empty, no mail is sent.
 
-**People can also create their own screen name.** AOL's form for screen name and password (choose New User, Existing Member or Guest to get
-there) has the button **Create a Screen Name**. This is on unless you turn it off, so everybody who can reach your server can join it.
+**People can also create their own screen name.** AOL's form for screen name and password (choose **New User** or **Existing Member** to get
+there) has the button **Create a Screen Name**. Guest works too, but AOL gives guests no Favorites and no away messages of their own until
+they sign off and choose their name in the list. The button is there unless you turn it off, so everybody who can reach your server can join it.
 `--no-sign-up` turns it off. With `--invitation-code CODE` only people who know the code can join.
 One internet address can create 3 names a day, all together 50, and after 10 wrong codes it has to wait a day. The counts start again when
 the server does. Members who come through your own `relay.py` share one address. New names have no limit for kids or teens until you set one.
@@ -61,8 +62,9 @@ Visual Studio's C++ tools. The first time it fetches the encryption libraries.
 **Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
 
 1. It finds AOL by itself. If not, click **Browse**.
-2. Type `<server address>`. Tick **Dial-up modem sounds** if you want them: AOL then acts
-   out a phone call, with sound, each time it signs on. No modem or phone line is used.
+2. Type `<server address>`. With **Dial-up modem sounds** ticked, as it is at first, AOL acts
+   out a phone call, with sound, each time it signs on. No modem or phone line is used. Take the tick out to sign on
+   20 seconds faster.
 3. Click **Set up**.
 4. It says whether your server answers.
 
@@ -75,7 +77,12 @@ your messages. Use a different password on each.
 
 To add or remove the sounds later, run it again with the box ticked or empty.
 
-**Undo** puts AOL's files back exactly and removes the addresses, the shortcut and the sounds. The `hosts` file as it was
+**Start AOL replaces AOL's own icons** if you have a certificate (section 6) or more than one server, because those start AOL without the
+encryption and signing on then fails. Set up does that on the desktop, in the Start menu and in Quick Launch. The AOL icon beside the clock
+disappears after the next restart. It also takes away the icons on the desktop of
+Windows 98 that offer to install an old AOL. The old icons wait in the folder `aol7icons` in AOL's folder.
+
+**Undo** puts AOL's files and icons back exactly and removes the addresses, the shortcut and the sounds. The `hosts` file as it was
 the first time is kept as `hosts.old`.
 
 AOL 7.0 revisions 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) have been tested with the server. If the

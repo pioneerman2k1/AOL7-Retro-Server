@@ -166,6 +166,18 @@ class Relay98Tests(unittest.TestCase):
     def test_server_that_is_gone(self):
         self.assertEqual(self.aol().recv(10), b"")
 
+    def test_aol_is_opened_again_at_once(self):
+        """The program of the AOL that was just closed still runs for a few seconds, so the new one has to wait for it."""
+        old = self.relay.process
+        self.relay.start()
+        time.sleep(1.5)
+        self.assertIsNone(self.relay.process.poll())  # it waits, and has not given up
+        old.kill()
+        old.wait()
+        time.sleep(1)
+        self.assertIsNone(self.relay.process.poll())
+        self.test_everything_arrives_both_ways()
+
     def test_real_server_signs_on(self):
         members = accounts.Accounts(self.folder / "accounts.json")
         context = server.tls_context(self.folder / "server.crt", self.folder / "server.key")

@@ -239,6 +239,7 @@ end:
 
 #include "dialup.c"
 #include "servers.c"
+#include "icons.c"
 
 /* ---- the window ---- */
 #ifndef TEST
@@ -449,9 +450,9 @@ static void browse(HWND window) {
     if (choice && SHGetPathFromIDList(choice, path)) SetDlgItemText(window, ID_FOLDER, path);
 }
 
-/* Shows whether the AOL in the chosen folder has the sounds. */
+/* Ticks the box for the sounds, unless the AOL in the chosen folder was set up without them. */
 static void show_sounds(HWND window, const char *folder) {
-    CheckDlgButton(window, ID_SOUNDS, has_sounds(folder) ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(window, ID_SOUNDS, wants_sounds(folder) ? BST_CHECKED : BST_UNCHECKED);
 }
 
 /* Adds or removes the sounds as the checkbox says. */
@@ -461,11 +462,31 @@ static const char *run_sounds(HWND window, const char *folder, BOOL undo) {
     return set_sounds(folder, LockResource(LoadResource(NULL, sound)), SizeofResource(NULL, sound));
 }
 
-static void run(HWND window, BOOL undo) {
-    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH + 32], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1200];
-    const char *problem, *silent, *unlisted;
+static BOOL special_folder(HWND window, int which, char *path) {
     LPITEMIDLIST place;
-    BOOL known = FALSE;
+    *path = 0;
+    return !SHGetSpecialFolderLocation(window, which, &place) && SHGetPathFromIDList(place, path);
+}
+
+/* Replaces AOL's shortcuts everywhere Windows has them. FALSE if one could not be replaced. */
+static BOOL replace_icons(HWND window, const char *folder) {
+    static const int PLACES[] = {CSIDL_DESKTOPDIRECTORY, CSIDL_STARTMENU, CSIDL_COMMON_DESKTOPDIRECTORY, CSIDL_COMMON_STARTMENU};
+    char path[MAX_PATH + 64];
+    BOOL ok = TRUE;
+    int i;
+    for (i = 0; i < (int)(sizeof PLACES / sizeof *PLACES); i++)
+        if (special_folder(window, PLACES[i], path) && !replace_shortcuts(folder, path, i % 2 ? MAX_DEPTH : 0)) ok = FALSE;
+    if (special_folder(window, CSIDL_APPDATA, path)) {
+        lstrcat(path, "\\Microsoft\\Internet Explorer\\Quick Launch");
+        if (!replace_shortcuts(folder, path, 0)) ok = FALSE;
+    }
+    return ok;
+}
+
+static void run(HWND window, BOOL undo) {
+    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH + 32], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1600];
+    const char *problem, *silent, *unlisted;
+    BOOL known = FALSE, icons = TRUE, starter;
     int count = 0, found = -1, encrypted = 0;
     GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
     if (!undo) {
@@ -497,12 +518,16 @@ static void run(HWND window, BOOL undo) {
         return;
     }
     own_path(program);
-    if (!SHGetSpecialFolderLocation(window, CSIDL_DESKTOPDIRECTORY, &place)) SHGetPathFromIDList(place, desktop);
+    special_folder(window, CSIDL_DESKTOPDIRECTORY, desktop);
+    starter = count > 1 || encrypted > 0;
+    if (!starter) icons = restore_shortcuts(folder);
     unlisted = set_servers(folder, desktop, program, list, count, encrypted > 0);
+    if (starter && !unlisted) icons = replace_icons(window, folder);
     silent = run_sounds(window, folder, undo);
     show_sounds(window, folder);
     if (undo) {
         wsprintf(message, silent ? "Undone, except for the dial-up sounds. %s" : "Undone. AOL is as it was before.", silent);
+        if (!icons) lstrcat(message, "\r\n\r\nSome of AOL's own icons could not be put back. They are in the folder aol7icons in AOL's folder.");
         say(window, message);
         return;
     }
@@ -517,6 +542,9 @@ static void run(HWND window, BOOL undo) {
     else if (count == 1 && encrypted) lstrcat(message, "\r\n\r\nAlways use Start AOL on the desktop: it does the encryption.");
     else if (count > 1) lstrcat(message, "\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
                                 "You need an account on each of them.");
+    if (starter && !unlisted) lstrcat(message, icons ? "\r\n\r\nStart AOL also replaces AOL's own icons on the desktop and in the Start menu. "
+                                      "The one beside the clock is gone after the next restart. Undo brings them back."
+                                      : "\r\n\r\nSome of AOL's own icons could not be replaced. Do not use them.");
     lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On. "
                      "No such location in the list? Click Setup, Expert Setup, and choose TCP/IP.");
     if (silent) lstrcat(message, "\r\n\r\nThe dial-up sounds were not changed. "), lstrcat(message, silent);
@@ -543,8 +571,8 @@ static void start_aol(void) {
     window = CreateDialogParam(GetModuleHandle(NULL), MAKEINTRESOURCE(ID_STARTING), NULL, NULL, 0);
     ShowWindow(window, SW_SHOW);
     found = find_server(window, ID_STATUS, folder, list, count);
-    DestroyWindow(window);
     if (found < 0) {
+        DestroyWindow(window);
         if (MessageBox(NULL, count ? "None of your servers answers right now. Start AOL anyway?"
                        : "Your list of servers cannot be read. Run aol7patch again.\n\nStart AOL anyway?",
                        "Start AOL", MB_YESNO | MB_ICONEXCLAMATION) != IDYES) return;
@@ -555,10 +583,12 @@ static void start_aol(void) {
             if (!relay_certificate(path, cert, &size)) problem = "The server's certificate cannot be read. Run aol7patch again.";
             else if ((listener = relay_open()) == INVALID_SOCKET) problem = "The encryption could not be started. Restart the computer and try again.";
             if (problem) { /* never go on without encryption */
+                DestroyWindow(window);
                 MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
                 return;
             }
         }
+        DestroyWindow(window);
         problem = change_hosts(hosts, size ? "127.0.0.1" : list[found]);
         if (problem) MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
         else if (found) {

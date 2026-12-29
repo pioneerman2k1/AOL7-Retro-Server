@@ -13,6 +13,7 @@
 #define VISITS 4          /* connections at once; AOL uses one */
 #define START_WAIT 180    /* seconds for AOL's window to appear */
 #define END_WAIT 5        /* seconds without it before this program ends too */
+#define OPEN_WAIT 15      /* seconds for the program of an AOL that was just closed to end */
 
 static struct visit { SOCKET near_side; struct secure far_side; struct mail *mail; } visits[VISITS];
 static char problem[300];
@@ -103,16 +104,20 @@ BOOL relay_certificate(const char *path, BYTE *cert, size_t *size) {
 SOCKET relay_open(void) {
     WSADATA started;
     struct sockaddr_in here;
+    DWORD begun = GetTickCount();
     SOCKET s;
     if (WSAStartup(0x101, &started)) return INVALID_SOCKET;
-    s = socket(AF_INET, SOCK_STREAM, 0);
     memset(&here, 0, sizeof here);
     here.sin_family = AF_INET;
     here.sin_port = htons(LOCAL_PORT);
     here.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* nobody else can connect */
-    if (!bind(s, (struct sockaddr *)&here, sizeof here) && !listen(s, VISITS)) return s;
-    closesocket(s);
-    return INVALID_SOCKET;
+    for (;;) {
+        s = socket(AF_INET, SOCK_STREAM, 0);
+        if (!bind(s, (struct sockaddr *)&here, sizeof here) && !listen(s, VISITS)) return s;
+        closesocket(s);
+        if (GetTickCount() - begun > OPEN_WAIT * 1000) return INVALID_SOCKET;
+        Sleep(250);
+    }
 }
 
 void relay_run(SOCKET listener, const char *folder, const char *address, const BYTE *cert, size_t cert_size) {

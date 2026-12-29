@@ -3,6 +3,8 @@ Hello {name},
 
 You've got mail! This is the first one, so there is something in your mailbox when you sign on.
 
+If you signed on as Guest to create your name, sign off once and choose your own name in the list. AOL keeps some things from guests, such as Favorites and your own away messages.
+
 A few things to try:
 
 - Press Ctrl+K and type a keyword. "help" explains the basics, and "keywords" lists the others.
