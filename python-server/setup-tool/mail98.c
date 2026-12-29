@@ -419,7 +419,7 @@ static BOOL finish_draft(struct mail *m) {
     ptls_buffer_t out;
     size_t size;
     int i;
-    BOOL ok;
+    BOOL ok = TRUE;
     ptls_buffer_init(&out, "", 0);
     m->sending = FALSE;
     if (!m->problem && m->outside && m->count) m->problem = "Not sent. Mail to the internet cannot be encrypted. Send it separately from mail to members.";
@@ -459,10 +459,10 @@ static BOOL finish_draft(struct mail *m) {
             keys[i] = m->me.open;
             m->count++;
         }
-        while (!m->text.off || m->text.off % PADDING) if (!add(&m->text, " ", 1)) break;
+        while (ok && (!m->text.off || m->text.off % PADDING)) ok = add(&m->text, " ", 1);
         size = m->text.off;
         count = (BYTE)m->count;
-        if (!(locked = malloc(size + TAG_SIZE))) m->problem = "There is not enough memory for this message.";
+        if (!ok || !(locked = malloc(size + TAG_SIZE))) m->problem = "There is not enough memory for this message.";
         else {
             seal_message(&m->me, m->subject, m->text.base, size, message_key, head, locked);
             ok = add(&out, head, HEAD_SIZE) && add(&out, &count, 1);
@@ -470,7 +470,7 @@ static BOOL finish_draft(struct mail *m) {
                 ok = seal_box(&m->me, keys[i], head, message_key, box) && add(&out, m->people[i], NAME_ROOM) && add(&out, box, BOX_SIZE);
                 if (!ok) m->problem = "Not sent. The message could not be encrypted.";
             }
-            if (ok && !add(&out, locked, size + TAG_SIZE)) m->problem = "There is not enough memory for this message.";
+            if (!m->problem && (!ok || !add(&out, locked, size + TAG_SIZE))) m->problem = "There is not enough memory for this message.";
             if (m->has_file && !m->problem) {
                 if (!*m->file_name) lstrcpy(m->file_name, "file");
                 file_name_lock(message_key, m->file_name, name);

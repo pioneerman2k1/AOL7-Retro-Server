@@ -462,7 +462,7 @@ static const char *run_sounds(HWND window, const char *folder, BOOL undo) {
 }
 
 static void run(HWND window, BOOL undo) {
-    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1200];
+    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH + 32], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1200];
     const char *problem, *silent, *unlisted;
     LPITEMIDLIST place;
     BOOL known = FALSE;
