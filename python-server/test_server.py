@@ -205,7 +205,7 @@ class LinkTests(unittest.TestCase):
                 got = [f.payload for f in frames(signed_on().feed(client(17, p3.DATA, body)))]
                 opened = b"".join(got) + said(got)
                 found = titles.get(label)  # not for web sites, whose title is the label
-                others = {"Mail": fdo.atom(mail.OPEN_MAILBOX, b"\x1d"), "Chat Now": b"Lobby", **{title: web.open_browser(web.START + page) for title, page in (
+                others = {"Mail": fdo.atom(mail.OPEN_MAILBOX, b"\x1d"), "Chat Now": b"Lobby", "Chat Rooms": b"AOL Chat Room Listings", "Parental Controls": b"AOL Parental Controls", **{title: web.open_browser(web.START + page) for title, page in (
                     ("Calendar", "calendar"), ("Mail Controls", "mailcontrols"), ("My Profile", "profile"), ("My AOL", "myaol"))}}
                 if label in others:
                     self.assertIn(others[label], opened)
@@ -265,12 +265,15 @@ class LinkTests(unittest.TestCase):
     def test_toolbar_buttons(self):
         help_page = pages.load("help", "Tester")[1].encode()
         self.assertIn(help_page, b"".join(self.click("2c9310")))
-        other = b"".join(self.click("2c9321"))
-        self.assertIn(b'"Message to Pager" is not available yet on this server.', other)
+        other = b"".join(self.click("2c9340"))
+        self.assertIn(b'"Quick Checkout" is not available yet on this server.', other)
         self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), other)
-        for form, page in (("2c932a", "shopping"), ("2da4da", "radio"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money"), ("2da4dd", "anywhere")):
+        for form, page in (("2c932a", "shopping"), ("28b8b7", "money"), ("2ce2b9", "myaol"), ("2da7ba", "money"), ("2da4dd", "anywhere")):
             self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
         self.assertIn(b"has no limits", b"".join(self.click("2da82e")))
+        self.assertIn(b"Radio@AOL is off the air", b"".join(self.click("2da4da")))
+        for form, center in (("2c9318", b"AOL Mail Center"), ("2cc25b", b"AOL Mail Centre")):  # US, Canada
+            self.assertIn(b"\x01" + center, b"".join(self.click(form)))
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
@@ -285,7 +288,7 @@ class LinkTests(unittest.TestCase):
                 self.assertTrue(link._known(keyword), keyword)
             self.assertTrue(title or keyword)
         without = {title for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values()) if not keyword}
-        self.assertEqual(without, {"Insider Savings", "Message to Pager", "Newsletters", "Quick Checkout"})
+        self.assertEqual(without, {"Insider Savings", "Quick Checkout"})
         for name in pages.keywords():  # no button was left out because its page is missing
             line = pages.re.search(r"\{buttons:([^}]*)\}", (pages.FOLDER / f"{name}.txt").read_text(encoding="utf-8"))
             self.assertEqual(len(pages.chosen(line[0])) if line else 0, len(line[1].split(",")) if line else 0, name)
@@ -544,6 +547,29 @@ class MessagingTests(unittest.TestCase):
                 relay.start([(host, port, relay.tls_context(cert))], "127.0.0.1", 0), loop).result(5)
             self.talk(front.sockets[0].getsockname(), hub, folder / "captures")
             loop.call_soon_threadsafe(front.close)
+
+
+class CrowdTests(unittest.TestCase):
+    def test_no_more_connections_than_places(self):
+        with Server(("127.0.0.1", 0), members=AnyMember()) as server:
+            server.places = threading.Semaphore(2)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            first, second = Phone(server.server_address, "Ann Example"), Phone(server.server_address, "Bob Example")
+            with socket.create_connection(server.server_address, 5) as third:
+                self.assertEqual(third.recv(1), b"")
+            first.close()
+            for _ in range(100):
+                if server.places._value:
+                    break
+                time.sleep(0.05)
+            Phone(server.server_address, "Cy Example").close()
+            second.close()
+            server.shutdown()
+
+    def test_a_page_reads_the_folder_a_few_times_only(self):
+        with unittest.mock.patch.object(pages, "keywords", side_effect=pages.keywords) as read:
+            pages.open_page("news", "Tester")
+        self.assertLess(read.call_count, 100)
 
 
 class StopTests(unittest.TestCase):

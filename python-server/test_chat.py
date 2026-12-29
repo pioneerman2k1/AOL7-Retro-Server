@@ -180,9 +180,29 @@ class ChatTests(unittest.TestCase):
         ann = self.join("Ann", "Den")
         for token, data in ((b"Kk", b"Chat"), (b"f1", bytes.fromhex("002c931c")), (b"f1", bytes.fromhex("002ce3ab"))):
             body = fdo.stream(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), fdo.atom(fdo.DE_DATA, data))
-            window = self.split(ann._token(token, body, body))[-1]
-            self.assertIn(b"Den (1 person)", window)
+            window = b"".join(self.split(ann._token(token, body, body)))
+            self.assertIn(b"1\tDen", window)  # nobody is in the rooms of the server
+            self.assertNotIn(b"\tLobby", window)
             self.assertIn(fdo.atom(windows.RESPONSE_ID, b"\0\0\0\6"), window)
+
+    def test_tabs_and_buttons_of_the_list(self):
+        ann, bob = self.join("Ann", "Den"), self.join("Bob", "Lobby")
+        list_of = lambda link, what: b"".join(self.send(link, chat.SHOW, bytes([what])))
+        got = list_of(ann, chat.SERVERS)
+        self.assertIn(b"1\tLobby", got)
+        self.assertNotIn(b"\tDen", got)
+        self.assertEqual(b"".join(self.send(ann, chat.WHO, "1 Lobby")).count(b"Bob"), 1)
+        self.assertIn(b"1\tDen", list_of(bob, chat.MEMBERS))
+        self.assertIn(b"Ann", b"".join(self.send(bob, chat.WHO, "1\tDen")))
+        for words in ("1 Lobby", "", "2 Den"):  # not listed
+            self.assertEqual(len(self.send(bob, chat.GO, words)), 1)
+        self.assertEqual(self.rooms.places[bob][0].name, "Lobby")
+        self.assertEqual(self.send(bob, chat.GO, "1\tDen")[-1], b"CA\2Bob\0")
+        self.assertIn(b"Start Your Own Chat", list_of(bob, chat.START))
+        self.assertIn(b"Buddy Chat", list_of(bob, chat.PRIVATE))
+        ann.end()
+        self.send(bob, chat.ENTER, "Lobby")
+        self.assertIn(b"no rooms open", list_of(bob, chat.MEMBERS))
 
     def test_help_lists_chat(self):
         self.assertIn("\n  chat\n", pages.load("help", "Ann")[2])
@@ -313,10 +333,12 @@ class BuddyChatTests(ChatTests):
         self.assertIn(b"rooms of the server", b"".join(self.send(ann, chat.ENTER, "Den")))
         self.assertNotIn(ann, self.rooms.places)
         shown = b"".join(self.send(ann, b"Kk", "chat"))
-        self.assertIn(b"Lobby (0 people)", shown)
+        self.assertIn(b" \tLobby", shown)
         self.assertNotIn(b"Den", shown)
-        self.assertNotIn(b"new room", shown)
-        self.assertIn(b"set to Teen", b"".join(self.send(ann, b"Kk", "parental controls")))
+        self.assertNotIn(chat.SHOW + bytes([chat.START]), shown)
+        for what in (chat.START, chat.PRIVATE, chat.MEMBERS):
+            self.assertNotIn(b"Den", b"".join(self.send(ann, chat.SHOW, bytes([what]))))
+        self.assertIn(b"set to Teen", b"".join(self.send(ann, b"Kk", "set parental controls")))
         self.assertEqual(self.send(ann, chat.NOW)[-1], b"CA\1Ann\0")
         self.assertEqual(self.rooms.list(), [("Lobby", 1), ("Den", 1)])
         self.send(ann, chat.ENTER, "slingo2")
@@ -372,14 +394,14 @@ class BuddyChatTests(ChatTests):
         self.heard(bob)  # his invitation
         find = lambda words, link=bob: b"".join(self.send(link, chat.FIND, words))
         got = find("cat")
-        self.assertIn(b"\6Cat Lovers (1 person)", got)
+        self.assertIn(b"1\tCat Lovers", got)
         self.assertNotIn(b"Secrets", got)
         self.assertEqual(bob.listed, ["Cat Lovers"])
         self.assertEqual(self.send(bob, chat.GO_IN, b"\0\0")[-1], b"CA\2Bob Bee\0")
         self.send(bob, chat.GO_IN, b"\0\x09")  # no such line
         self.assertIn(b'no room with "dogs"', find("dogs"))
         find("")
-        self.assertEqual(bob.listed, ["Lobby", "Cat Lovers"])
+        self.assertEqual(bob.listed, ["Cat Lovers"])  # where the people are
         find("cat", cat)
         self.assertEqual(cat.listed, [])  # a teen does not see rooms of members
         self.limits["cat"] = "kids"

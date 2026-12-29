@@ -15,7 +15,7 @@ import windows
 FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
 MAX_LABEL = 10  # pages with longer keywords get no button of their own accord
-UNLISTED = ("parentalcontrolskids", "parentalcontrolsteen", "welcomekids")  # shown in place of another page
+UNLISTED = ("setparentalcontrols", "setparentalcontrolskids", "setparentalcontrolsteen", "referafriend", "welcomekids")  # shown in place of another page
 ALIASES = {"friend": "signonafriend", "live": "aollive", "liveevents": "aollive", "groups": "boards", "teens": "seventeen", "teen": "seventeen",
            "reminder": "calendar", "reminders": "calendar", "giftreminder": "calendar", "bill": "billing", "tos": "conditions", "rules": "conditions", "guide": "guides",
            "blockmail": "mailcontrols", "ftp": "tucows", "wedding": "theknot",
@@ -27,14 +27,14 @@ ALIASES = {"friend": "signonafriend", "live": "aollive", "liveevents": "aollive"
             "aolshop": "shopping", "aolsearch": "search", "researchandlearn": "research", "yell": "yellowpages",
            "classifieds": "craigslist", "currencyconverter": "quotes", "shares": "quotes", "mortgage": "money", "savings": "money", "russell": "horoscopes",
            "cinema": "moviefone", "buildawebpage": "hometown", "computingtips": "computers", "recipies": "recipes", "holidaybargains": "lastminute", "flights": "expedia"}  # other keywords for the same thing
-ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards", "calendar": "Calendar", "mailcontrols": "Mail Controls", "profile": "My Profile", "myaol": "My AOL", "mail": "Mail", "memberdirectory": "Directory"}  # buttons can lead to these, which are not pages
+ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards", "calendar": "Calendar", "mailcontrols": "Mail Controls", "profile": "My Profile", "myaol": "My AOL", "mail": "Mail", "memberdirectory": "Directory", "parentalcontrols": "Parental Controls"}  # buttons can lead to these, which are not pages
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
 FORMS = {
     # US build
-    "2c9318": ("Mail Center", "mail"), "2c9364": ("Greetings", "greetings"), "2c9344": ("Newsletters", ""), "2c931d": ("Chat Now", "chatnow"),
+    "2c9318": ("Mail Center", "mailcenter"), "2c9364": ("Greetings", "greetings"), "2c9344": ("Newsletters", "newsletters"), "2c931d": ("Chat Now", "chatnow"),
     "2c931e": ("Find a Chat", "chat"), "2c931f": ("Start Your Own Chat", "chat"), "2c9320": ("Live Events", "aollive"),
-    "29cb31": ("Member Profile", "memberprofile"), "2c9326": ("Member Directory", "memberdirectory"), "2c9321": ("Message to Pager", ""),
+    "29cb31": ("Member Profile", "memberprofile"), "2c9326": ("Member Directory", "memberdirectory"), "2c9321": ("Message to Pager", "sendpage"),
     "2c9325": ("Create a Home Page", "hometown"), "2c9324": ("Groups", "boards"), "2c9323": ("Sign on a Friend", "signonafriend"), "2c9327": ("Personals", "personals"),
     "2c9328": ("White Pages", "whitepages"), "2c9329": ("Yellow Pages", "yellowpages"), "2c930a": ("You've Got Pictures", "pictures"),
     "2c9331": ("Calendar", "calendar"), "2c936b": ("Car Buying", "auto"), "2ccf7a": ("Download Center", "download"), "2c932f": ("Government Guide", "whitehouse"),
@@ -59,9 +59,9 @@ FORMS = {
     "2d0fb8": ("All About the Internet", "internet"), "2c4eb1": ("Build Your Web Page", "hometown"), "2da794": ("Search", "search"),
     "2da793": ("Help With the Internet", "help"), "2cf5dc": ("Hometown", "hometown"), "2cf5be": ("Calendar", "calendar"), "29ce27": ("Calendar", "calendar"), "2cc2d0": ("Channels", "internet"),
     # Canadian build
-    "2cc25b": ("Mail Center", "mail"), "2cc25c": ("Mail Controls", "mailcontrols"), "2cc25d": ("Greetings", "greetings"), "2cc253": ("Chat", "chat"),
+    "2cc25b": ("Mail Centre", "mailcentre"), "2cc25c": ("Mail Controls", "mailcontrols"), "2cc25d": ("Greetings", "greetings"), "2cc253": ("Chat", "chat"),
     "2cc248": ("Chat Now", "chatnow"), "2cc24d": ("Find a Chat", "chat"), "2cc24e": ("Start Your Own Chat", "chat"), "2cc24f": ("Live Events", "aollive"),
-    "2cc250": ("Message to Pager", ""), "2c9c66": ("Create a Home Page", "hometown"), "2c9c67": ("Groups", "boards"), "2cc251": ("Sign on a Friend", "signonafriend"),
+    "2cc250": ("Message to Pager", "sendpage"), "2c9c66": ("Create a Home Page", "hometown"), "2c9c67": ("Groups", "boards"), "2cc251": ("Sign on a Friend", "signonafriend"),
     "2c9c6b": ("Member Directory", "memberdirectory"), "2c9c6c": ("Personals", "personals"), "2cba4a": ("People Finder", "whitepages"),
     "2cb9d1": ("Shopping", "shopping"), "2cc252": ("Business Finder", "yellowpages"), "2cb7db": ("Calendar", "calendar"), "2c9c71": ("Car Buying", "auto"),
     "2cb817": ("Classifieds", "craigslist"), "2cba45": ("Dictionary", "dictionary"), "2cba46": ("Horoscopes", "horoscopes"), "2cba47": ("Maps", "maps"),
@@ -96,7 +96,7 @@ PLACES = {
     "45-51561": ("Estate Planning", "nolo"),
 }
 # Keywords for AOL services whose pages could not be found. Do not guess what they looked like.
-MISSING = {"newsletters": "Newsletters", "messagetopager": "Message to Pager", "pager": "Message to Pager", "quickcheckout": "Quick Checkout",
+MISSING = {"pagingcompany": "Paging", "reportsites": "Recommend or Report Web Sites", "orderstatus": "Order Status", "radiostations": "Radio@AOL", "quickcheckout": "Quick Checkout",
            "insidersavings": "Insider Savings", "perks": "Member Perks", "memberperks": "Member Perks"}
 # Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada), and writing an instant message (US).
 # The keywords are those of server.OWN_WINDOWS.
@@ -109,13 +109,15 @@ def keywords() -> list:
 
 def listing(works=lambda target: True) -> str:
     """The keywords that are not web sites, one per line, as far as they work for this member. The chat rooms have no page."""
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in (*UNLISTED, *stories())), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail controls", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
+    left_out = (*UNLISTED, *stories())
+    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in left_out), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail center", "mail controls", "parental controls", "radio", "sign on a friend", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
 
 
 def chosen(text: str) -> list:
     """The pages and web sites named in a {buttons: ...} line."""
     found = re.search(r"\{buttons:([^}]*)\}", text)
-    return [k for k in map(sites.key, found[1].split(",")) if k in keywords() or k in ELSEWHERE or k in sites.directory.load().sites][:MAX_BUTTONS] if found else []
+    known = keywords() if found else ()
+    return [k for k in map(sites.key, found[1].split(",")) if k in known or k in ELSEWHERE or k in sites.directory.load().sites][:MAX_BUTTONS] if found else []
 
 
 def title_of(key: str) -> str:

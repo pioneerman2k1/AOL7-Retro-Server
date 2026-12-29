@@ -1,4 +1,6 @@
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,6 +101,27 @@ class AccountTests(unittest.TestCase):
     def test_unknown_names_do_not_fill_memory(self):
         self.members.check("Nobody", "x")
         self.assertEqual(self.members.failures, {})
+
+
+class TurnTests(unittest.TestCase):
+    def test_few_password_checks_at_once(self):
+        now, most, lock = [0], [0], threading.Lock()
+
+        def slow(*args, **kwargs):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(0.01)
+            with lock:
+                now[0] -= 1
+            return b"x"
+        with mock.patch.object(accounts.hashlib, "scrypt", slow):
+            threads = [threading.Thread(target=accounts._hash, args=("secret", bytes(16))) for _ in range(12)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(most[0], 2)
 
 
 if __name__ == "__main__":

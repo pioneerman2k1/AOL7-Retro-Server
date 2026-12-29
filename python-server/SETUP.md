@@ -119,6 +119,10 @@ folder; the text of instant messages is never saved. **Setup**, then **Preferenc
 which is not in the list of rooms. Whoever opened it has an **Eject** button there; the person removed can only come back
 if the owner invites them again.
 
+**How many members.** At most 300 connections at a time, one for each member who is signed on. Whoever comes after that is
+disconnected and can try again later. The limit is `MAX_CONNECTIONS` in `server.py`. It was tried with 200 at once, not with 300. Do not
+raise it on Linux without also raising how many files the server may have open: each connection needs three, and the usual limit is 1024.
+
 **A chat bot.** Start the server with `--bot`, and a buddy called CleverKid is always online (`--bot NAME` picks another name, which
 no member may have). New members find it in their Buddy List
 at their first sign-on and can remove it; others can add it, or just write to it: small talk, hangman, trivia, jokes, sums. `home` lists what it does.
@@ -150,7 +154,7 @@ for today and tomorrow. Calendars are kept in `favorites.json`, readable for you
 A member who is blocked gets a message saying so; mail from the internet is dropped.
 
 **Pages to make your own.** The menus also lead to `conditions` (your rules), `aollive` (events you plan), `billing`, `guides` and
-`signonafriend`. Each is a file in `content`; read them before you invite people, `conditions` above all.
+`referafriend` (the button in Sign On A Friend). Each is a file in `content`; read them before you invite people, `conditions` above all.
 
 **Profiles.** Keyword `profile` opens a page to write one, up to 500 characters. Others see it when they double-click
 your name in a chat room, or press Ctrl+G and type your name. It is kept in the `buddies` folder, and you can read it.

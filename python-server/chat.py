@@ -4,11 +4,14 @@ AOL's own chat tool runs the room window: it lists the people, writes the lines 
 announces who comes and goes. The server sends it short requests that name people by
 their number in the room.
 """
+import html
 import re
 import secrets
 import threading
 
 import fdo
+import layout
+import services
 import windows
 
 LOBBY, SLINGO = "Lobby", "Slingo"  # when one of these is full, "Lobby 2" opens; rooms of members have no copies
@@ -19,7 +22,10 @@ MAX_LINE = 200   # characters in one line
 LOOK_UP = b"zV"  # our own token: show the profile of the member typed in
 ENTER, SAY, LEAVE, JOIN = b"zR", b"zT", b"zL", b"zI"  # our own tokens, sent by the windows below
 NOW, IGNORE, EJECT = b"zC", b"zG", b"zE"  # "Chat Now" in the list of rooms, and "Ignore" and "Eject" for a person
-FIND, GO_IN = b"zJ", b"zK"  # "Find" in the list of rooms, and a double click on one of them
+FIND, GO_IN = b"zJ", b"zK"  # "Search" in the list of rooms, and a double click on one of them
+GO, WHO, SHOW = b"zU", b"zX", b"zY"  # "Go Chat" and "Who's Chatting" for the chosen room, and which rooms to list or window to open
+SERVERS, MEMBERS, START, PRIVATE = range(4)  # what SHOW asks for
+ROOMS_TAG = b"\2\1"
 SEARCH, FOUND = b"zQ", b"zO"  # the same for members, in the Member Directory
 MAX_WORDS = 40   # characters to search for
 MOST_LISTED = 50  # rooms or members in one list
@@ -103,6 +109,12 @@ class Rooms:
                                   if k not in self.guests and (public(room.name) or not only_public)}}
         return sorted(found.items(), key=lambda item: (not re.fullmatch(LOBBY + r"( \d+)?", item[0]),
                                                        [(int(n or 0), word) for n, word in re.findall(r"(\d+)|(\D+)", item[0].lower())]))
+
+    def who(self, name: str) -> list:
+        """Who is in a room that anyone can enter."""
+        with self.lock:
+            room = self.rooms.get(key(name))
+            return sorted(member.name for member in room.people.values()) if room and key(name) not in self.guests else []
 
     def find(self, name: str) -> str:
         """The name as the room already writes it."""
@@ -319,15 +331,50 @@ def message_window(name: str) -> bytes:
                       a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
-def list_window(rooms: list, message: str = "", response_id: bytes = b"", only_public: bool = False) -> bytes:
-    """Which rooms there are, and a field to enter or find one."""
-    lines = [message, ""] if message else []
-    lines += ["Double-click a room, or type its name and click Enter." + ("" if only_public else " A new name opens a new room."),
-              "Find lists the rooms with your words in their names."]
-    entries = [f"{name} ({people} {'person' if people == 1 else 'people'})" for name, people in rooms]
-    now = fdo.atom(fdo.START_WAIT) + fdo.atom(windows.SEND_TOKEN_ARG, NOW)
-    return _question("chatlist", "Chat Rooms", lines, 5, "Room:", "", MAX_NAME, "Enter", ENTER, response_id,
-                     [("Find", _send_typed(FIND)), ("Chat Now", now)], entries, GO_IN)
+def list_window(rooms: list, message: str = "", response_id: bytes = b"", only_public: bool = False, kind: int = SERVERS, found: bool = False,
+                works=lambda keyword: True) -> bytes:
+    """AOL 7.0's Chat Room Listings: which rooms there are, those of the server or those of members, or ``found`` by a search."""
+    a, show = fdo.atom, lambda what: windows.ask(SHOW + bytes([what]))
+    part = lambda name, action=b"", first=False: services.shown("chatlist", name, first, action)
+    chosen = lambda token: fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, token), a(windows.CONTEXT_TAG, ROOMS_TAG),
+                                      a(windows.GET_DATA), a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
+    listing = lambda tag, lines, x, y, width, height: [
+        a(windows.START_SIBLING, bytes([windows.LIST])), *([a(windows.TAG, tag)] if tag else []), a(windows.TABS, COUNT_AT), *layout.place(x, y, width, height),
+        a(windows.FONT, windows.SMALL), *windows.choices(lines, 30, 4)[2:]]
+    links = lambda *pairs: "<BR>".join(f"- {layout.link(keyword, words)}" for keyword, words in pairs if works(keyword))
+    atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
+    atoms += [*layout.window("chatlist", "AOL Chat Room Listings", 602, 418, services.PANEL), *part("head", first=True), *part("main"), *part("help"),
+              *layout.text("<B>Search All Chats by Topic:</B>", 10, 70, 190, 16),
+              a(windows.START_SIBLING, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([MAX_NAME, 1]) + MAX_NAME.to_bytes(2, "big")),
+              *layout.place(10, 86, 144, 22), a(windows.WRITABLE, b"\1"), a(windows.END_DATA),
+              *part("search", _send_typed(FIND)), a(windows.DEFAULT, b"\1"),
+              *layout.text(html.escape(message, quote=False).replace("\n", "<BR>"), 222, 66, 196, 54),
+              *part("tab1on" if kind == SERVERS else "tab1off", show(SERVERS)), *part("tab2on" if kind == MEMBERS else "tab2off", show(MEMBERS)),
+              *(atom for name in ("steps", "left", "gap", "right", "low") for atom in part(name)),
+              *listing(b"", [("Found" if found else "Members' Rooms" if kind == MEMBERS else "This Server", show(kind))], 16, 203, 144, 177),
+              *listing(ROOMS_TAG, [(room_line(name, people), GO_IN + i.to_bytes(2, "big")) for i, (name, people) in enumerate(rooms)], 166, 203, 239, 161),
+              *part("go", chosen(GO)), *part("who", chosen(WHO)), *part("more"),
+              *layout.text("<B>Make new friends online</B><BR>" + links(("chatnow", "Chat Now"), ("memberdirectory", "Member Directory"), ("slingo", "Slingo Room")), 432, 72, 168, 72)]
+    if not only_public:
+        atoms += [*part("own", show(START)), *part("private", show(PRIVATE))]
+    atoms += [*layout.text("<B>HOT STUFF!</B><BR>" + links(("games", "Play Free Online Games"), ("radio", "Listen to Radio"), ("boards", "Message Boards")), 432, 222, 168, 72),
+              *layout.text("<B>Express Yourself</B>", 432, 314, 168, 17), *part("face"),
+              *layout.text(links(("dice", "Roll dice"), ("lolonline", "Smileys and LOL")), 495, 338, 106, 50),
+              *layout.text("AOL Keyword: Chat Room Listings", 386, 400, 214, 17)]
+    return fdo.stream(*atoms, a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
+
+
+COUNT_AT = bytes([8])  # where the names of the rooms start, in characters
+
+
+def room_line(name: str, people: int) -> str:
+    """How a room is listed. As in AOL, an empty one has no number."""
+    return f"{people or ' '}\t{name}"
+
+
+def start_window(response_id: bytes = b"") -> bytes:
+    return _question("startchat", "Start Your Own Chat", ["Type a name for your room. Everyone can see it in the list and come in.", "", "If the room exists, you enter it."],
+                     4, "Room:", "", MAX_NAME, "Enter", ENTER, response_id)
 
 
 def directory_window(message: str = "", response_id: bytes = b"", entries=()) -> bytes:

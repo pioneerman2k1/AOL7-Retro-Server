@@ -139,7 +139,7 @@ class OpenTests(unittest.TestCase):
         self.assertIn(web.open_browser(web.START + "radio"), self.open("music", web.OFF))
         self.assertIn(b"Did you mean: nick", self.open("nickk"))
         self.assertIn(b"Chat rooms are turned off", self.open("chat", kids=True))
-        self.assertIn(b"Lobby (0 people)", self.open("People Connection"))
+        self.assertIn(b" \tLobby", self.open("People Connection"))
         self.assertIn(windows.text_bytes("Lobby"), self.open("chat now"))
         self.assertIn(fdo.atom((17, 29), b"\x1d"), self.open("AOL Keyword: Mail"))
         self.assertIn(fdo.atom(fdo.BUDDY_ACTION, b"\7"), self.open("buddy list"))
@@ -154,7 +154,7 @@ class OpenTests(unittest.TestCase):
         self.assertIn(b"slot machine", slingo)
         self.assertNotIn(fdo.atom(chat.USE_WINDOW), self.open("slingo", kids=True))
         self.assertIn(b"has no limits", self.open("Parental Controls"))
-        self.assertIn(b"set to Kids", self.open("Parental Controls", kids=True))
+        self.assertIn(b"set to <B>Kids</B>", self.open("Parental Controls", kids=True))
 
 
     def test_button_for_a_site(self):

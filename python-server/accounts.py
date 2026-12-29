@@ -36,8 +36,12 @@ def key(name: str) -> str:
     return name.replace(" ", "").lower()
 
 
+TURNS = threading.BoundedSemaphore(2)  # each check takes 16 MB, and many at once would use up a small server's memory
+
+
 def _hash(password: str, salt: bytes) -> str:
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+    with TURNS:
+        return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 class Accounts:

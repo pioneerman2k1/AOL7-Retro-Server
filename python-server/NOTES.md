@@ -8,7 +8,9 @@ Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566 and Canadia
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Screen names are saved in AOL's own list, and menus and toolbar buttons open a page,
 a web site or a window. Two of them have only a front page (`landing.py`), made from saved pages of 2001;
-four say "not available yet", because nobody found what they looked like (`pages.MISSING`). **Instant messages, the buddy list,
+Newsletters, Send a Page, Parental Controls, Sign On A Friend, Mail Center and Radio@AOL (`services.py`) and the list of chat rooms (`chat.py`)
+are laid out like the real ones;
+two say "not available yet", because nobody found what they looked like (`pages.MISSING`). **Instant messages, the buddy list,
 chat rooms and mail work** between the builds, and **web pages** open in AOL's browser.
 
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
@@ -30,6 +32,16 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `content`: pages. `welcomekids.txt` is the Welcome of members with the limit "kids". Pages and Welcome leave out what a member cannot open (`Link._works`). The news and the guests of AOL Live are real ones of 2001 and 2002, in our own words, from America Online's press releases
   and www.aollive.aol.com as the Internet Archive saved them. Do not add any without such a source.
 - `landing.py`: front pages of AOL Anywhere and the AAdvantage rewards program.
+- `services.py`: Newsletters and Send a Page ("Message to Pager"), after a recording of AOL 7.0 (Canada, revision 4114.256) made in
+  2017, "AOL 7.0 Footage - UI & Front Page Links" at the Internet Archive (`aol7footage-ui`). By then Newsletters was empty; what it held
+  in 2001 is not known. The paging companies are those of the Canadian version. PageNet's logo and advertisement are left out.
+  The other windows follow recordings of AOL 7.0 too: Parental Controls, "AOL Preferences Guide" at 62 s; Mail Center at 460 s, the chat room
+  list at 565 s and Sign On A Friend at 870 s of "AOL Buddy Wallpapers", both in `aol7footage-ui`; Radio@AOL, a television program of
+  October 16, 2001 (`g4tv.com-video3776`) at 211 s, and AOL's press release of that day (more than 75 stations). Layout and short labels are
+  AOL's; pictures and longer texts are ours. What differs on purpose: Sign On A Friend says that the $50 was AOL's offer; Mail Center tells about
+  new mail where an advertisement was; the list of rooms has no categories, because the server has none; Radio@AOL plays nothing and lists only
+  the kinds of stations that can be read in the recording (there were more). `PARTS` says how each drawing is cut: AOL cannot show text on a
+  picture, so the drawing leaves gaps for it. Screens with 256 colors show only 216 of them well, so large areas use 00, 33, 66, 99, cc and ff.
 - `web.py`: the web proxy for AOL's browser, on by default with pages of 2001. It is not private from whoever runs the server, not even
   over TLS or with the relay: pages are opened here to be cleaned up. SETUP.md says what that means for members. `ads.py`, `ads.txt`: what saved pages show where an ad was lost.
 - `server.py`: the server.
@@ -70,6 +82,12 @@ What happens on the wire:
    The US build's IM button asks for form `2ceeae`. The Buddy List's own action for it, (73,0) 16, does nothing while that list is closed.
 8. Closing AOL: `Uz`; it hangs unless the server sends `XS` + 00.
 9. `Tr` (`...a446`) comes about every 90 s; meaning unknown, needs no reply.
+
+## Many members at once
+Tried with 200 simulated members on Linux (one processor, 170 MB, encrypted): all signed on within 17 seconds, then chatted, wrote instant
+messages and opened pages. A page takes up to 6 seconds if all ask at the same moment. `accounts.TURNS` lets two passwords be checked at a
+time, because each check takes 16 MB: without it, 50 sign-ons at once stopped a server with 256 MB. `MAX_CONNECTIONS` (300) keeps the
+server below the 1024 open files Linux allows; whoever comes after that is disconnected. SETUP.md tells it to those who run a server.
 
 ## Screen names in AOL's list
 The list is record `14000010` of AOL's database: a count byte, then 22 bytes per name. Names
@@ -188,7 +206,7 @@ When AOL has sent one, it needs `fX`, or it refuses every other file until the n
 Atom (17,26) asks for a return receipt.
 
 Atom (17,29) opens the mailbox like the Read button does: 1D the new mail, 1E the old. Opening its form 291497 directly
-shows a list with the wrong rows. Keyword `mail` uses it.
+shows a list with the wrong rows. Keyword `mail` uses it. Atom (17,54) opens Write Mail, as in AOL's own menu.
 
 A list is atom group 9, a message group 17; `mailbox()` and `message()` show the order. Each
 piece of text needs its type (0,22) in front, or AOL takes it for a file. Dates count seconds

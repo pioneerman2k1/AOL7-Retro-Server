@@ -1,4 +1,4 @@
-Parental Controls
+Set Parental Controls
 This screen name has no limits.
 
 The person who runs this server can set a screen name to Kids. It then has:

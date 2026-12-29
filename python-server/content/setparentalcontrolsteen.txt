@@ -1,4 +1,4 @@
-Parental Controls
+Set Parental Controls
 This screen name is set to Teen.
 
 In chat, you can enter the rooms of the server, such as the Lobby, but not rooms that members open, and nobody can invite you to a private one.

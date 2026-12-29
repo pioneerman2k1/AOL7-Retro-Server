@@ -40,6 +40,7 @@ import names
 import oscar
 import p3
 import pages
+import services
 import sealed
 import sites
 import tunnel
@@ -50,6 +51,7 @@ import windows
 FLAP = 0x2A  # AOL 7.0 opens with an OSCAR-style FLAP frame: 2A, channel, seq, length
 HELLO, FLAP_DATA = 1, 2  # channels. After the hello, UK builds switch to P3 and US builds stay with FLAP
 MAIL_DELAY = 4  # seconds; AOL says "Welcome" first, and drops a sound that comes during another
+MAX_CONNECTIONS = 300  # each needs three open files, and Linux allows a program 1024
 MAX_TRIES = 3  # wrong passwords per connection
 MAX_STREAM = 900  # longer atom streams are sent in numbered pieces
 FLAP_VERSION = bytes.fromhex("00000001")
@@ -62,13 +64,14 @@ SEND_WAIT = 10  # seconds before giving up on a client that stopped reading
 
 GET_PROFILE, LOCATE = b"ji", b"Ln"  # AOL's own windows for a screen name, Ctrl+G and Ctrl+L
 OWN_PAGES = {"internet": "", "web": "", "keywords": "keywords", "keyword": "keywords", "myaol": "myaol",
-             "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols", **landing.KEYWORDS}  # keyword -> its page in web.py
-CHAT_LIST = ("chat", "chatrooms", "peopleconnection")  # keywords for the list of rooms
+             "profile": "profile", "myprofile": "profile", "calendar": "calendar", "mailcontrols": "mailcontrols", "radiosites": "radio", **landing.KEYWORDS}  # keyword -> its page in web.py
+CHAT_LIST = ("chat", "chatrooms", "chatroomlistings", "peopleconnection")  # keywords for the list of rooms
 NOT_FOR_KIDS = (*CHAT_LIST, "chatnow", "boards", "memberdirectory", "slingo", "internet", "web", *landing.KEYWORDS)  # not offered to them
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
     **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
     **dict.fromkeys(("im", "instantmessage"), fdo.atom(fdo.INVOKE_LOCAL, chat.NEW_MESSAGE)),
+    **dict.fromkeys(("writemail", "write"), fdo.atom(mail.WRITE_MAIL, b"\0")),
     "preferences": fdo.atom(fdo.INVOKE_LOCAL, bytes.fromhex("2c840e")),
     "addressbook": fdo.atom(fdo.INVOKE_LOCAL, bytes.fromhex("2917fb")),
 }
@@ -89,6 +92,7 @@ class Link:
         self.forum = forum or boards.Boards()
         self.lines = {}          # the lines of the boards window opened last, and what they ask for
         self.writing = None      # (board, topic or 0) of the message being written for the boards
+        self.listed_as = []      # (name, people) of the chat rooms listed last
         self.me = None           # what web pages know about this member
         self.draft = None        # the message being sent
         self.relay = False       # True if a relay on the member's PC locks and opens messages: sealed.py
@@ -353,6 +357,14 @@ class Link:
             return self._search((self._fields(body)["text"] or [""])[0])
         if token == chat.FIND:
             return self._open("chat") if self.me.kids else self._room_list(words=chat.clean((self._fields(body)["text"] or [""])[0], chat.MAX_NAME))
+        if token in (chat.GO, chat.WHO):
+            chosen = " ".join((self._fields(body)["text"] or [""])[0].split())
+            name = next((name for name, people in self.listed_as if " ".join(chat.room_line(name, people).split()) == chosen), "")
+            if not name or self.me.kids:
+                return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
+            return self._enter(name) if token == chat.GO else self._who(name)
+        if token == chat.SHOW:
+            return self._show(int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big"))
         if token in (chat.FOUND, chat.GO_IN):
             number = int.from_bytes(self._fields(body).get(fdo.DE_DATA, b""), "big")
             shown = self.found if token == chat.FOUND else self.listed
@@ -561,16 +573,42 @@ class Link:
             return self._open(keyword, response_id)
         return b"".join(self._stream(s) for s in pages.open_form(form, self.name, response_id))
 
-    def _room_list(self, response_id: bytes = b"", message: str = "", words: str = "") -> bytes:
-        """The rooms anyone can see, or those with all these words in their names."""
+    def _room_list(self, response_id: bytes = b"", message: str = "", words: str = "", kind: int = None) -> bytes:
+        """The rooms anyone can see: those of the server or those of members, or all with these words in their names."""
         rooms = [room for room in self.rooms.list(self.limit == "teen") if chat.matches(words, room[0])]
         if words:
+            kind = chat.SERVERS
             message = f'Rooms with "{words}" in the name:' if rooms else f'There is no room with "{words}" in the name right now.'
+        else:
+            servers, members = [room for room in rooms if chat.public(room[0])], [room for room in rooms if not chat.public(room[0])]
+            if kind is None:  # where the people are
+                kind = chat.MEMBERS if members and not any(people for _, people in servers) else chat.SERVERS
+            rooms = members if kind == chat.MEMBERS else servers
+            if kind == chat.MEMBERS and not rooms:
+                message = message or "Members have no rooms open right now."
         if len(rooms) > chat.MOST_LISTED:
-            message = f"{message}\nOnly the first {chat.MOST_LISTED} of {len(rooms)} rooms are listed. Use Find for the others.".strip()
-        self.listed = [name for name, _ in rooms[:chat.MOST_LISTED]]
+            message = f"{message}\nOnly the first {chat.MOST_LISTED} of {len(rooms)} rooms are listed. Use Search for the others.".strip()
+        self.listed_as = rooms[:chat.MOST_LISTED]
+        self.listed = [name for name, _ in self.listed_as]
         return (self._stream(windows.close("chatlist"))
-                + self._stream(chat.list_window(rooms[:chat.MOST_LISTED], message, response_id, self.limit == "teen")))
+                + self._stream(chat.list_window(self.listed_as, message, response_id, self.limit == "teen", kind, bool(words), self._works)))
+
+    def _show(self, what: int) -> bytes:
+        """A tab or button of the list of rooms."""
+        if self.me.kids:
+            return self._open("chat")
+        if what == chat.START and self.limit != "teen":
+            return self._stream(windows.close("startchat")) + self._stream(chat.start_window())
+        if what == chat.PRIVATE and self.limit != "teen":
+            text = ("Click Buddy Chat in your Buddy List, type the screen names of the people to invite and choose a name for the room.\n\n"
+                    "Only those who are invited can enter, and the room is not listed.")
+            return self._stream(windows.page("privatechat", "Private Chat", text, [("Buddy List", "buddylist")], height=6))
+        return self._room_list(kind=chat.MEMBERS if what == chat.MEMBERS else chat.SERVERS)
+
+    def _who(self, name: str) -> bytes:
+        names = self.rooms.who(name)
+        text = "\n".join(names) or "Nobody is in this room right now."
+        return self._stream(windows.close("whochats")) + self._stream(windows.page("whochats", f"Who's Chatting: {name}", text, height=8))
 
     def _enter(self, name: str) -> bytes:
         if self.me.kids:
@@ -902,7 +940,7 @@ class Link:
     def _button(self, body: bytes) -> bytes:
         fields = self._fields(body)
         number = int.from_bytes(fields.get(fdo.DE_DATA, b""), "big")
-        key = next((k for k in [*pages.targets(), *welcome.keywords()] if windows.number(k) == number), "")
+        key = next((k for k in [*pages.targets(), *welcome.keywords(), *services.targets(), "buddylist"] if windows.number(k) == number), "")
         return self._open(key, fields.get(windows.RESPONSE_ID, b""))
 
     def _open(self, keyword: str, response_id: bytes = b"") -> bytes:
@@ -910,8 +948,8 @@ class Link:
         key, found = sites.key(keyword), sites.directory.load()
         if key in pages.ALIASES and key not in pages.keywords():
             key = keyword = pages.ALIASES[key]
-        limited = f"parentalcontrols{'kids' if self.me.kids else self.limit}"
-        if key == "parentalcontrols" and limited in pages.keywords():
+        limited = f"setparentalcontrols{'kids' if self.me.kids else self.limit}"
+        if key == "setparentalcontrols" and limited in pages.keywords():
             key = keyword = limited
         if key not in pages.keywords():
             if key in CHAT_LIST:
@@ -932,6 +970,10 @@ class Link:
                 minutes = int(time.monotonic() - self.started) // 60
                 text = f"It is {time.strftime('%H:%M on %B %d, %Y')} on this server.\n\nYou have been online for {minutes} minute{'s' * (minutes != 1)}."
                 return self._stream(windows.close(key)) + self._stream(windows.page(key, "Online Clock", text, (), response_id))
+            if key in services.KEYWORDS:
+                name = services.KEYWORDS[key]
+                return self._stream(windows.close(name)) + self._stream(services.WINDOWS[name](response_id, services.About(
+                    self.name, self._works, "kids" if self.me.kids else self.limit or "", self.post.unread(self.name), key == "mailcentre")))
             if key in pages.MISSING:
                 return b"".join(map(self._stream, pages.not_available(pages.MISSING[key], response_id)))
             if key in OWN_WINDOWS:
@@ -963,7 +1005,7 @@ class Link:
         key = pages.ALIASES.get(key, key)
         if self.me.kids and (key in NOT_FOR_KIDS or self.forum.find(key)):
             return False
-        if key in (*OWN_PAGES, *OWN_WINDOWS, *CHAT_LIST, *pages.keywords(), "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock"):
+        if key in (*OWN_PAGES, *OWN_WINDOWS, *CHAT_LIST, *pages.keywords(), "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock", *services.KEYWORDS):
             return True
         if self.me.kids:
             return year and (key in found.names and found.names[key].key in sites.FOR_KIDS
@@ -972,7 +1014,7 @@ class Link:
 
     def _known(self, keyword: str) -> bool:
         found = sites.directory.load()
-        return keyword in (*CHAT_LIST, "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock", *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
+        return keyword in (*CHAT_LIST, "boards", "chatnow", "memberdirectory", "memberprofile", "onlineclock", *services.KEYWORDS, *OWN_WINDOWS, *OWN_PAGES, *pages.ALIASES, *found.names, *found.sites, *pages.keywords())
 
     def _stream(self, atoms: bytes, secret: bool = False) -> bytes:
         """Run an atom stream on the client: token aT, or numbered at pieces when it is long.
@@ -1094,6 +1136,7 @@ class Handler(socketserver.BaseRequestHandler):
 
 class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
+    request_queue_size = 100  # members who connect at the same moment
     allow_reuse_address = os.name != "nt"  # restart at once; on Windows this would let two servers share a port
 
     def __init__(self, address, log: Path = None, tls: ssl.SSLContext = None, members: accounts.Accounts = None,
@@ -1105,6 +1148,7 @@ class Server(socketserver.ThreadingTCPServer):
             log.chmod(0o700)
         self.tls = tls
         self.talks = set()  # the handlers of all connections
+        self.places = threading.Semaphore(MAX_CONNECTIONS)
         self.members = members or accounts.Accounts()
         self.hub = hub or oscar.Hub()
         self.rooms = chat.Rooms()
@@ -1113,6 +1157,15 @@ class Server(socketserver.ThreadingTCPServer):
         self.favorites = favorites or myaol.Favorites()
         self.forum = forum or boards.Boards()
         super().__init__(address, Handler)
+
+    def verify_request(self, request, client_address):
+        return self.places.acquire(blocking=False)  # without a place, the connection is closed at once
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.release()
 
     def sign_everyone_off(self, patience: float = 3):
         for talk in list(self.talks):

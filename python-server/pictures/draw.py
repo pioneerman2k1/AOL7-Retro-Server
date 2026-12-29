@@ -6,11 +6,15 @@ Everything is drawn four times as large and then made smaller, for smooth edges.
 from its contents (see welcome.py), so a changed picture is fetched again.
 """
 import math
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 HERE, BIG = Path(__file__).parent, 4
+sys.path.insert(0, str(HERE.parent))
+from services import PARTS  # noqa: E402: where the parts of the larger windows are
+
 PANEL, PALE, YELLOW, WHITE, DARK = "#006699", "#cfe4f7", "#ffd23c", "#ffffff", "#12305c"
 CREAM = "#fffbf0"
 
@@ -32,6 +36,14 @@ class Picture:
     def save(self, name):
         small = self.image.resize(self.size, Image.LANCZOS)
         small.quantize(64, dither=Image.Dither.NONE).save(HERE / f"{name}.gif", optimize=True)
+
+
+def cut(p, window, *only):
+    """Save the parts of a whole window."""
+    whole = p.image.resize(p.size, Image.LANCZOS).quantize(200, dither=Image.Dither.NONE).convert("RGB")
+    for part, (x, y, width, height, *_) in PARTS[window].items():
+        if not only or part in only:
+            whole.crop((x, y, x + width, y + height)).quantize(64, dither=Image.Dither.NONE).save(HERE / f"{window}_{part}.gif", optimize=True)
 
 
 def globe(p, x, y, r, sea="#3f8fd0", lines=WHITE):
@@ -198,6 +210,282 @@ def corner():
     p.save("corner")
 
 
+def newsletters():
+    """Head and foot of Newsletters: violet on fine cream lines."""
+    violet, line = "#33167a", CREAM
+    p = Picture(550, 68, WHITE)
+    for y in range(0, 60, 2):
+        p.shape("rectangle", 0, y, 550, y + 1, fill=line)
+    p.shape("polygon", 0, 0, *(v for i in range(41) for v in (322 - i * 2, 7 + 24.5 - 24.5 * math.cos(i * math.pi / 40))), 0, 56, fill=violet)
+    p.shape("rectangle", 0, 0, 550, 7, fill=violet)
+    p.text(6, 27, "AOL", 18, WHITE, "lm", bold=.9)
+    p.text(49, 26, "Newsletters", 34, WHITE, "lm", bold=.9)
+    p.save("newsletters")
+    p = Picture(550, 54, WHITE)
+    for y in range(0, 54, 2):
+        p.shape("rectangle", 0, y, 550, y + 1, fill=line)
+    p.shape("polygon", 372, 54, 380, 44, 386, 39, 550, 39, 550, 54, fill=violet)
+    p.text(546, 47, "AOL Keyword: Newsletter", 10.5, WHITE, "rm", bold=.2)
+    p.save("newsletterfoot")
+
+
+def sendpage():
+    p = Picture(280, 146, WHITE)
+    p.shape("ellipse", -14, 9, 318, 146, fill="#dcecec", outline="#a9d0d0", width=1)
+    p.shape("ellipse", 10, 17, 330, 142, fill=WHITE)
+    p.text(27, 28, "AOL", 21, "#000000", "lm", bold=.9)
+    p.text(80, 28, "SEND A PAGE", 21, "#c23c12", "lm")
+    p.shape("rectangle", 31, 117, 39, 125, fill="#6b1a1a")
+    p.shape("rectangle", 28, 114, 36, 122, fill="#2f9a94")
+    p.text(50, 120, "Paging companies", 14, "#0b86b8", "lm", bold=.5)
+    whole = p.image
+    for name, x, y, width, height in (("sendpage", 0, 0, 280, 46), ("sendpageside", 0, 46, 24, 62), ("sendpagelow", 0, 108, 280, 38)):  # text cannot be on a picture
+        p.size, p.image = (width, height), whole.crop((x * BIG, y * BIG, (x + width) * BIG, (y + height) * BIG))
+        p.save(name)
+
+
+NAVY, SEA, DEEP = "#12305c", "#0099cc", "#006699"
+
+
+def family(p, x, y, k=1.0):
+    """A grown-up and a child who waves."""
+    p.shape("rounded_rectangle", x, y + 26 * k, x + 38 * k, y + 60 * k, radius=15 * k, fill="#c4f0b4", outline="#000000", width=2.2 * k)
+    p.shape("ellipse", x + 8 * k, y, x + 31 * k, y + 23 * k, fill=WHITE, outline="#000000", width=2.2 * k)
+    p.shape("line", x + 62 * k, y + 32 * k, x + 76 * k, y + 13 * k, fill="#000000", width=8 * k)
+    p.shape("line", x + 62 * k, y + 32 * k, x + 75 * k, y + 14.5 * k, fill=SKY, width=4 * k)
+    p.shape("rounded_rectangle", x + 40 * k, y + 30 * k, x + 66 * k, y + 60 * k, radius=9 * k, fill=SKY, outline="#000000", width=2.2 * k)
+    p.shape("ellipse", x + 45 * k, y + 12 * k, x + 61 * k, y + 28 * k, fill="#ffe9a0", outline="#000000", width=2 * k)
+
+
+SKY = "#99ccff"
+
+
+def parental():
+    p = Picture(550, 321, SEA)
+    p.shape("polygon", 310, 0, 480, 0, 455, 23, 340, 23, fill="#00cccc")
+    p.shape("ellipse", -48, -56, 362, 236, fill=DEEP)
+    p.shape("ellipse", -34, -42, 348, 221, fill=WHITE)
+    family(p, 14, 6, .62)
+    p.shape("rectangle", 0, 44, 90, 60, fill=WHITE)
+    p.shape("line", 13, 44, 57, 44, fill="#000000", width=1.6)
+    p.text(66, 36, "Parental Controls", 23, "#003366", "lm", bold=.7)
+    for i, letter in enumerate("FOR YOUR FAMILY"):
+        p.text(18 + i * 19, 59, letter, 9, "#003366", bold=.3)
+    p.shape("rounded_rectangle", 486, 4, 528, 22, radius=2, fill="#0080b8", outline="#7fd4f0", width=1)
+    p.text(507, 13, "HELP", 11.5, WHITE, bold=.3)
+    p.shape("rectangle", 323, 40, 552, 182, fill="#000000")
+    p.shape("rectangle", 326, 43, 552, 179, fill=SKY)
+    family(p, 336, 50, .72)
+    p.text(398, 78, "Parental Controls", 17, "#003366", "lm", bold=.5)
+    for x, head, lines in ((13, "Create Screen Names", ("Give each family member a", "screen name with its own", "password.")),
+                           (180, "Set Parental Controls", ("See what the limits for", "Kids and Teen are, and", "who can set them."))):
+        p.shape("polygon", x, 244, x + 10, 250, x, 256, fill="#ccffcc", outline="#000000", width=1)
+        p.text(x + 14, 250, head, 14, "#ccffcc", "lm", bold=.5)
+        for i, line in enumerate(lines):
+            p.text(x + 14, 267 + i * 13, line, 11.5, WHITE, "lm", bold=.15)
+    for y, lines in ((213, ("Getting Started &", "Common Questions")), (249, ("Recommend or", "Report Web Sites")), (285, ("Explore AOL", "Neighborhood Watch"))):
+        p.shape("polygon", 388, y - 3, 392, y, 388, y + 3, fill="#003366")
+        for i, line in enumerate(lines):
+            p.text(399, y + i * 13, line, 12, WHITE, "lm", bold=.2)
+    cut(p, "parental")
+
+
+def friend():
+    blue, yellow, red = "#0033cc", "#ffff00", "#e00000"
+    p = Picture(550, 320, WHITE)
+    p.shape("rectangle", 0, 0, 128, 320, fill=blue)
+    p.shape("rounded_rectangle", 186, 50, 492, 80, radius=11, fill="#ffffcc", outline="#003399", width=1.5)
+    p.text(339, 71, "Send a friend AOL today!", 11.5, "#000000")
+    p.shape("rounded_rectangle", 39, 9, 520, 62, radius=26, fill="#003399")
+    p.shape("rounded_rectangle", 37, 6, 517, 59, radius=26, fill=yellow, outline="#003399", width=1.5)
+    p.text(215, 18, "Sign on a friend to AOL, and you can", 14.5, red, bold=.3)
+    p.text(262, 41, "MAKE AN EASY", 26, red, bold=1.4)
+    p.text(431, 33, "$50", 43, "#006677", bold=2.6)
+    p.text(430, 32, "$50", 43, "#80ffff", bold=1)
+    for y, words in ((76, "Send free AOL"), (92, "software to a"), (108, "friend today..."), (176, "...and you"), (194, "can get $50!")):
+        p.text(8, y, words, 14, WHITE, "lm", bold=.3)
+    p.shape("polygon", 16, 136, 102, 120, 110, 152, 24, 168, fill=WHITE, outline="#000000")
+    p.shape("polygon", 90, 125, 101, 123, 104, 135, 93, 137, fill="#6699ff", outline="#003399")
+    for i in range(3):
+        p.shape("line", 50, 147 + i * 4, 76, 142 + i * 4, fill="#667788", width=1)
+    p.shape("polygon", 24, 214, 62, 206, 98, 213, 98, 246, 60, 240, 24, 250, fill="#009933", outline="#003311", width=1.5)
+    p.text(61, 227, "$50", 20, "#003311", bold=.8)
+    p.shape("rounded_rectangle", 12, 234, 32, 254, radius=7, fill="#f0c49a", outline="#7a4f2f", width=1)
+    for y, words in ((280, "Full Offer Details"), (300, "Order Status")):
+        p.text(56, y, words, 11.5, WHITE)
+        half = p.draw.textlength(words, ImageFont.load_default(11.5 * BIG)) / BIG / 2
+        p.shape("line", 56 - half, y + 6, 56 + half, y + 6, fill=WHITE, width=1)
+    p.shape("arc", 442, 68, 506, 128, start=-10, end=95, fill="#ee0000", width=15)
+    p.shape("polygon", 432, 118, 474, 98, 474, 141, fill="#ee0000", outline="#880000", width=1)
+    p.shape("rectangle", 143, 154, 466, 290, fill=WHITE, outline="#888888", width=1)
+    for i in range(4):
+        p.shape("line", 388, 168 + i * 5, 422, 166 + i * 5, fill="#999999", width=1)
+    p.shape("rectangle", 419, 162, 456, 200, fill=WHITE, outline="#888888", width=1)
+    p.shape("rectangle", 423, 166, 452, 196, fill="#0033cc")
+    globe(p, 437.5, 181, 11)
+    p.shape("ellipse", 196, 190, 222, 216, fill="#80ccff")
+    p.text(209, 203, "To:", 13, "#003366", bold=.5)
+    for i, words in enumerate(("MY FRIEND", "123 Main Street", "Anytown, USA")):
+        p.text(237, 203 + i * 15, words, 12.5, "#000000", "lm", bold=.35)
+    p.shape("rounded_rectangle", 255, 254, 457, 300, radius=22, fill="#003399")
+    p.shape("rounded_rectangle", 253, 252, 455, 297, radius=22, fill=yellow, outline="#003399", width=1.5)
+    p.text(354, 265, "CLICK HERE TO", 15, red, bold=.4)
+    p.text(354, 284, "REFER YOUR FRIEND!", 15, red, bold=.4)
+    cut(p, "friend")
+
+
+def mailcenter():
+    ice, steel = "#ccffff", "#3399cc"
+    for name in ("Mail Centre", "Mail Center"):
+        p = Picture(606, 420, ice)
+        p.shape("rectangle", 0, 0, 276, 420, fill=WHITE)
+        p.shape("polygon", 0, 40, 200, 0, 280, 0, 264, 72, 0, 72, fill="#e2eaf1")
+        p.shape("polygon", 262, 74, 274, 8, 280, 0, 290, 0, 290, 78, fill="#99ccff")
+        p.shape("line", 0, 72, 266, 72, fill=steel, width=1.5)
+        p.text(12, 18, "AOL", 17, NAVY, "lm", bold=.9)
+        p.text(19, 47, name, 37, NAVY, "lm", bold=1.1)
+        p.shape("rounded_rectangle", 240, 72, 284, 328, radius=12, fill=WHITE, outline=steel, width=2)
+        p.shape("rectangle", 0, 74, 262, 326, fill=WHITE)
+        if name == "Mail Centre":
+            cut(p, "mailcenter", "headca")
+    for i, words in enumerate(("Read Mail", "Write Mail", "Address Book", "Send A Greeting", "E-Mail Invitation", "Newsletter", "Member Directory")):
+        y, right = 81 + i * 34, 118 - max(0, i - 3) * 2
+        for step, color in enumerate(("#ffffff", "#e6f1f7", "#c3dcea", "#93bfd8", "#5f9cc0")):
+            p.shape("polygon", 0, y + step * 5.6, right - step, y + step * 5.6, right - step - 1, y + step * 5.6 + 6, 0, y + step * 5.6 + 6, fill=color)
+        p.shape("line", 0, y + 28, right - 5, y + 28, right, y, 0, y, fill=steel, width=1.2)
+        p.text(6, y + 13, words, 12.5, NAVY, "lm", bold=.3)
+    p.shape("rounded_rectangle", 92, 84, 116, 103, radius=4, fill="#7d86c4", outline=NAVY, width=1.2)
+    p.shape("line", 110, 90, 110, 80, 115, 80, fill="#c8502a", width=2)
+    p.shape("rectangle", 96, 120, 116, 134, fill="#fff3c4", outline=NAVY, width=1)
+    p.shape("line", 105, 131, 119, 116, fill=NAVY, width=2)
+    p.shape("rounded_rectangle", 99, 150, 116, 173, radius=2, fill="#d8ecf8", outline=NAVY, width=1.2)
+    for y in (155, 161, 167):
+        p.shape("rectangle", 102, y - 1.5, 105, y + 1.5, fill="#f0a030")
+        p.shape("line", 107, y, 113, y, fill=NAVY, width=1)
+    p.shape("rectangle", 0, 324, 288, 346, fill="#336699")
+    p.shape("line", 0, 325, 276, 325, fill=NAVY, width=2)
+    p.shape("rectangle", 0, 346, 288, 420, fill="#33ccff")
+    p.shape("rectangle", 0, 346, 288, 350, fill="#99ccff")
+    p.text(14, 366, "Add Fun to E-Mail", 15, WHITE, "lm", bold=.5)
+    p.text(14, 388, "Learn smileys and shorthand", 12, NAVY, "lm", bold=.1)
+    p.shape("polygon", 206, 384, 256, 368, 268, 398, 218, 414, fill=WHITE, outline=NAVY, width=1.5)
+    p.shape("line", 206, 384, 241, 394, 256, 368, fill=NAVY, width=1.5)
+    for x, y in ((200, 372), (264, 360), (276, 382)):
+        p.shape("line", x - 5, y, x + 5, y, fill=YELLOW, width=2)
+        p.shape("line", x, y - 5, x, y + 5, fill=YELLOW, width=2)
+    p.shape("rectangle", 292, 13, 390, 161, fill="#8ea6c4", outline="#000000", width=1)
+    p.shape("polygon", 293, 40, 389, 16, 389, 14, 293, 14, fill="#b9c8dc")
+    p.text(341, 72, "@", 74, "#d9e3ee", bold=1.5)
+    p.shape("rectangle", 303, 116, 331, 137, fill="#fff3c4", outline=NAVY, width=1.5)
+    p.shape("line", 303, 117, 317, 129, 331, 117, fill=NAVY, width=1.5)
+    p.shape("rounded_rectangle", 345, 112, 362, 135, radius=2, fill=WHITE, outline=NAVY, width=1.5)
+    p.shape("ellipse", 370, 114, 386, 130, fill=YELLOW, outline=NAVY, width=1.5)
+    p.shape("arc", 548, 178, 582, 220, start=180, end=360, fill=NAVY, width=6)
+    p.shape("rounded_rectangle", 541, 200, 589, 236, radius=4, fill=YELLOW, outline=NAVY, width=1.5)
+    p.shape("ellipse", 560, 208, 570, 218, fill=NAVY)
+    p.shape("polygon", 563, 215, 567, 215, 570, 229, 560, 229, fill=NAVY)
+    p.text(296, 258, "Greetings!", 15, "#000000", "lm", bold=.4)
+    p.shape("rectangle", 295, 270, 390, 334, fill="#f4a6b4", outline="#000000", width=1)
+    p.shape("rectangle", 303, 278, 382, 326, fill="#fff6ee")
+    p.shape("ellipse", 326, 285, 343, 302, fill="#d8344a")
+    p.shape("ellipse", 341, 285, 358, 302, fill="#d8344a")
+    p.shape("polygon", 327, 297, 357, 297, 342, 318, fill="#d8344a")
+    cut(p, "mailcenter", *(part for part in PARTS["mailcenter"] if part != "headca"))
+
+
+def chatlist():
+    pale, body, blue, dark, edge = "#ffffff", "#ccffff", "#6699cc", "#003366", "#3399cc"
+    def pill(x, y, width, words, color="#99ccff", line=edge, ink=dark):
+        p.shape("rounded_rectangle", x, y, x + width, y + 19, radius=4, fill=color, outline=line, width=1.3)
+        p.text(x + width / 2, y + 9.5, words, 12, ink, bold=.3)
+
+    for on, parts in ((1, ("tab1on", "tab2off")), (2, ("tab1off", "tab2on"))):
+        p = Picture(602, 418, body)
+        for x, width, words, active in ((10, 199, "Created by People Connection", on == 1), (210, 194, "Created by AOL Members", on == 2)):
+            p.shape("rounded_rectangle", x, 124, x + width, 160, radius=7, fill="#99ccff" if active else "#0099cc", outline=edge, width=1.2)
+            p.text(x + width / 2, 137, words, 12, dark if active else WHITE, bold=.35)
+            if active:
+                p.shape("rectangle", x + 1, 144, x + width - 1, 150, fill="#99ccff")
+        if on == 2:
+            cut(p, "chatlist", *parts)
+        else:
+            cut(p, "chatlist", *parts)
+            first = p
+    p = first
+    p.shape("rectangle", 0, 0, 602, 56, fill=pale)
+    p.shape("rectangle", 0, 28, 602, 56, fill="#ccffff")
+    p.shape("line", 0, 56, 602, 56, fill=edge, width=1.3)
+    p.text(11, 28, "AOL", 25, "#2a86b4", "lm", bold=1.3)
+    p.text(68, 28, "Chat Room Listings", 25, dark, "lm", bold=.8)
+    pill(480, 6, 53, "Main")
+    pill(543, 6, 53, "Help")
+    green = "#9be070", "#2f8a2f", "#0f4d1a"
+    pill(158, 87, 52, "Search", *green)
+    p.shape("rectangle", 10, 149, 411, 396, fill=blue)
+    p.shape("line", 10.5, 149, 10.5, 395.5, 410.5, 395.5, 410.5, 149, fill=edge, width=1.2)
+    for x, digit, lines in ((30, "1", ("Double-click to", "choose a category:")), (181, "2", ("Double-click to enter a room:",))):
+        p.shape("ellipse", x - 10, 157, x + 10, 177, fill="#ccffff")
+        p.text(x, 167, digit, 14, dark, bold=.7)
+        for i, line in enumerate(lines):
+            p.text(x + 16, 167 + (i * 11 - 5.5 if len(lines) > 1 else 0), line, 11.5, dark, "lm", bold=.3)
+    for x, width, words in ((16, 144, ((4, "Category"),)), (166, 239, ((4, "People"), (52, "Rooms")))):
+        p.shape("rectangle", x, 184, x + width, 203, fill="#99ccff", outline="#336699", width=1)
+        for right, word in words:
+            p.text(x + right, 194, word, 11.5, dark, "lm", bold=.2)
+    pill(167, 370, 60, "Go Chat", *green)
+    pill(236, 370, 106, "Who's Chatting")
+    pill(352, 370, 52, "More", "#99ccff", "#6699cc", "#6699cc")
+    p.shape("rounded_rectangle", 424, 150, 596, 213, radius=5, fill="#6699cc")
+    p.shape("rounded_rectangle", 421.5, 147.5, 593, 210, radius=5, fill="#ffffff", outline=edge, width=1)
+    for y, words in ((169, "Start Your Own Chat"), (190, "Enter or Start Private Chat")):
+        p.shape("rectangle", 431, y - 3, 437, y + 3, fill="#a9dcf0", outline=dark, width=1)
+        p.text(444, y, words, 11.5, dark, "lm", bold=.3)
+    p.shape("rectangle", 431, 332, 491, 392, fill="#7db8ee", outline="#000000", width=1)
+    p.shape("ellipse", 437, 338, 485, 386, fill=YELLOW, outline=DARK, width=1.5)
+    p.shape("rounded_rectangle", 442, 353, 460, 364, radius=4, fill=DARK)
+    p.shape("rounded_rectangle", 462, 353, 480, 364, radius=4, fill=DARK)
+    p.shape("line", 438, 355, 484, 355, fill=DARK, width=2)
+    p.shape("arc", 449, 358, 473, 379, start=20, end=160, fill=DARK, width=2)
+    cut(p, "chatlist", *(part for part in PARTS["chatlist"] if not part.startswith("tab")))
+
+
+def radio():
+    navy, blue, green = "#000066", "#336699", "#66cccc"
+    p = Picture(550, 322, blue)
+    p.shape("rectangle", 0, 0, 550, 33, fill=navy)
+    p.text(5, 17, "Radio", 25, WHITE, "lm", bold=.2)
+    p.text(84, 17, "@", 21, "#e8622a", bold=.6)
+    p.text(97, 17, "AOL", 25, WHITE, "lm", bold=1.3)
+    p.text(521, 17, "HELP", 11, WHITE, bold=.3)
+    p.shape("rectangle", 436, 40, 546, 140, fill=green)
+    p.shape("line", 505, 72, 524, 46, fill="#30343c", width=2)
+    p.shape("rounded_rectangle", 450, 70, 532, 124, radius=6, fill="#c8412c", outline="#30343c", width=1.5)
+    p.shape("ellipse", 456, 78, 494, 116, fill="#30343c")
+    p.shape("ellipse", 465, 87, 485, 107, fill="#8a93a0")
+    p.shape("rectangle", 500, 78, 526, 92, fill="#fff3c4", outline="#30343c", width=1)
+    p.shape("line", 511, 79, 511, 91, fill="#c8412c", width=1.5)
+    for x in (506, 520):
+        p.shape("ellipse", x - 5, 100, x + 5, 110, fill="#fff3c4", outline="#30343c", width=1)
+    p.shape("rectangle", 0, 240, 176, 322, fill="#006699")
+    p.shape("line", 0, 240, 176, 240, fill="#4f9dcc", width=1.5)
+    p.shape("ellipse", 14, 256, 44, 286, fill="#0f4a78", outline="#7fbbe0", width=1)
+    p.shape("rectangle", 24, 266, 34, 276, fill=WHITE)
+    p.shape("ellipse", 56, 253, 92, 289, fill="#0f4a78", outline="#7fbbe0", width=1)
+    p.shape("polygon", 69, 262, 82, 271, 69, 280, fill=WHITE)
+    p.shape("polygon", 108, 276, 162, 276, 162, 264, fill="#7fbbe0")
+    for x, words in ((29, "stop"), (74, "play"), (135, "volume")):
+        p.text(x, 300, words, 11, WHITE, bold=.1)
+    p.shape("rectangle", 300, 240, 550, 322, fill=green)
+    p.shape("rectangle", 306, 247, 544, 315, fill=navy)
+    for r in (12, 21, 30):
+        p.shape("arc", 338 - r, 281 - r, 338 + r, 281 + r, start=-50, end=50, fill="#e8622a", width=3)
+        p.shape("arc", 338 - r, 281 - r, 338 + r, 281 + r, start=130, end=230, fill="#e8622a", width=3)
+    p.shape("ellipse", 333, 276, 343, 286, fill=WHITE)
+    p.text(380, 273, "More than 75 stations", 14, WHITE, "lm", bold=.3)
+    p.text(380, 291, "October 2001", 12.5, "#9cc3e6", "lm", bold=.1)
+    cut(p, "radio")
+
+
 if __name__ == "__main__":
     emblem()
     for name, words, icon in (("mail", "Mail Center", mail), ("mailnew", "You've Got Mail", lambda p: mail(p, True)),
@@ -210,3 +498,10 @@ if __name__ == "__main__":
     computer()
     paper()
     corner()
+    newsletters()
+    sendpage()
+    parental()
+    friend()
+    mailcenter()
+    chatlist()
+    radio()

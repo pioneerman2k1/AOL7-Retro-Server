@@ -20,6 +20,7 @@ FILE = Path(__file__).with_name("mail.db")
 # requests from AOL
 LISTS = {b"m7": "new", b"m9": "old", b"m8": "sent"}
 OPEN_MAILBOX = (17, 29)  # 1D new, 1E old
+WRITE_MAIL = (17, 54)  # a new mail, as "Write Mail" in AOL's menu
 OPEN, CHANGE, SEND, STATUS, UNSEND = b"m3", b"m2", b"mN", b"oS", b"oR"
 # mailbox atoms
 LIST, LIST_END, ROW, ROW_END, ROW_ID = (9, 3), (9, 4), (9, 5), (9, 6), (9, 10)
