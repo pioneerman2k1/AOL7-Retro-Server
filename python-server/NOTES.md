@@ -20,8 +20,9 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `language.py`: which language a member's AOL is in, and `tr()`, which looks up `german.py`. Nothing in the sign-on tells the
   language, so the server first reads AOL's list of screen names: it ends with "Neues Mitglied" instead of "New User". Without
   an answer within five seconds it goes on in English. German pages are in `content/de`, German pictures in `pictures/de`.
-  In English for everybody: what members write, board names, the welcome mail, CleverKid, dice rolls, saved web sites, the
-  messages of `aol7patch.exe`, and the line that tells whether a room is encrypted, which `aol7patch.exe` checks. The names of
+  In English for everybody: what members write, board names, the welcome mail, CleverKid, dice rolls, and saved web sites.
+  `aol7patch.exe` has its own choice of language, English at first, kept as `aol7language.txt` in AOL's folder, and its own German in `words.c`. Why
+  something was not sent it tells the server in English, and the server translates that like its own words (`told()`). The names of
   things are those in the German AOL's own menus; the other words are ours.
   **The German should be reviewed by a native speaker.** It was checked with a spelling and grammar program and against the English,
   but no native speaker has read it yet.
@@ -323,7 +324,14 @@ handshake, to end up with ciphers from around 2000. Not worth it.
   "(Encrypted)" instead.
 - A relay sends a mail readable only if every address typed has an @. Otherwise only atoms on a list (addresses, start, end) pass,
   the rest is locked or dropped. The server has no say in this.
-- An attached file: ChaCha20 and HMAC-SHA256 with keys made from the message's key. A changed one ends the connection.
+- An attached file: ChaCha20 and HMAC-SHA256 with keys made from the message's key. A changed one ends the connection. Each receiver
+  has a tag of their own (table `file_tag`), made with a key that only they and the sender know, so no receiver can make
+  another file for the others. Such a mail is version 3 in `seal.c`: whoever opens it also learns that a file belongs to it.
+- Mail in a window: the server decides which pieces of a text it puts there, so `show()` in `mail98.c` takes them only in their order, once and all of
+  them, and says so if some are missing, if the subject or the sender is another one, or if the file is not there. Words that were not
+  encrypted are never shown together with words that were.
+- `<name>.who` holds at most 4000 people. When it is full, new keys are refused, not trusted without a word.
+- What AOL sends to the web's ports must not look like the start of a messaging connection, or it is dropped: it would leave readable.
 - The server sends a sign of life every 30 seconds. After 100 seconds without one, the relay signs AOL off with `XS`.
 - cifra, the library with ChaCha20-Poly1305, adds 16 zeros of padding where the standard adds none (lengths that are a multiple
   of 16). That is as safe, but other libraries cannot open these messages: `unlock.py` does the same.
@@ -332,14 +340,17 @@ handshake, to end up with ciphers from around 2000. Not worth it.
   blanks the words there and sends them locked just before; the other relay puts them back in the same place.
   Packets that come again are blanked or repeated from memory, and anything damaged is blanked. Field types and
   sizes stay readable, so the server sees how long a message is.
-- An instant message fits only its own number and channel. The server can still hold one back, or show it twice.
-- Every locked message names the sender's whole key (version 2 in `seal.c`), so the server cannot pass off part of another
+- An instant message fits only its own number and channel. The server can hold one back, but not show
+  it twice: `<name>.got` keeps the numbers of the last 8192 messages and chat lines.
+- Every locked message names the sender's whole key (since version 2 in `seal.c`), so the server cannot pass off part of another
   key as theirs, not even the first time two people write. Version 1 did not, and is no longer opened.
-- An unlocked message is shown only if it starts with the exact words "[Not encrypted]", which the server adds.
+- An unlocked message is shown only if it starts with the exact words "[Not encrypted]", which the server adds. In German they are replaced
+  by words of the same size.
 - Private chat rooms (Buddy Chat): the relay locks each line for everybody in the room, one box each as in mail, and always with
   the same size. "Everybody" are those whose arrival the server announced with `CA`, so whoever can read is in the list on the screen.
   Keys are asked for once per arrival. A line carries the number of the room and counts up, so one that comes twice or from another room is not shown.
   The relay itself writes whether a room is encrypted, in the place of a mark in the first line (`Ab`), and only that makes it stop locking.
+  Other lines of the server's that mention encryption, in English or German, are replaced by "[...]".
   `//roll` alone leaves readable, because the server rolls. The first person's relay decides: without one the room is readable, and
   AOL says so. The server knows who is in a room, when they write, the room's name and the text of the invitation. It can hold lines back.
   Each line costs the sender three curve operations and one ML-KEM operation per person, so a full room is slow on a slow PC.
@@ -347,6 +358,10 @@ handshake, to end up with ciphers from around 2000. Not worth it.
 - Tested on Windows 98 with both builds: sign-on, locked mail and instant messages both ways. The recorded traffic (mail)
   and the running server's memory (instant messages) held no readable words.
 - Opening a mail in a list costs one key operation each, so a full mailbox may take a while on a slow PC.
+
+- Reviewed in December 2026 within the project (not by outside experts). `test_attacks.py` plays a dishonest server; the first 13 attacks in it
+  all worked before that review. No way was found to read a locked message without a key. What remains is in SETUP.md, "What it does not do".
+  The largest part of it: the server makes AOL's windows, so one that was changed to cheat can show a false one.
 
 ## Next
 - Rooms that anyone can enter are readable by the server: it could enter them as well.

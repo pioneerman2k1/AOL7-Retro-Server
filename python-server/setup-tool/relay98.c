@@ -6,6 +6,7 @@
 #include "secure.h"
 #include "mail98.h"
 #include "relay98.h"
+#include "words.h"
 
 #ifndef LOCAL_PORT /* the tests use others */
 #define LOCAL_PORT 5190
@@ -16,7 +17,7 @@
 #define OPEN_WAIT 15      /* seconds for the program of an AOL that was just closed to end */
 
 static struct visit { SOCKET near_side; struct secure far_side; struct mail *mail; } visits[VISITS];
-static char problem[300];
+static char problem[400];
 
 static SOCKET dial(const char *address, u_short port) {
     struct sockaddr_in to;
@@ -49,7 +50,7 @@ static void hang_up(struct visit *v) {
 /* The server or the network is gone. AOL would sit there forever. */
 static void lost(struct visit *v) {
     if (v->mail && mail_lost(v->mail))
-        lstrcpy(problem, "The connection to the server was lost, so AOL was signed off. Try again in a few minutes.");
+        lstrcpy(problem, tr("The connection to the server was lost, so AOL was signed off. Try again in a few minutes."));
     hang_up(v);
 }
 
@@ -77,14 +78,14 @@ static void answer(SOCKET from, const char *folder, const char *address, const B
     v->far_side.cert_size = cert_size;
     if (!secure_start(&v->far_side, s)) {
         if (v->far_side.wrong_server)
-            wsprintf(problem, "The server at %s is not the one you have a certificate for. Somebody may be posing as it, or its owner "
-                     "made a new certificate.\n\nNothing was sent. Ask the server's owner.", address);
+            wsprintf(problem, tr("The server at %s is not the one you have a certificate for. Somebody may be posing as it, or its owner "
+                     "made a new certificate.\n\nNothing was sent. Ask the server's owner."), address);
         hang_up(v);
         return;
     }
     if (!v->far_side.locks_mail && !warned) {
         warned = TRUE;
-        lstrcpy(problem, "This server is too old for encrypted messages. Your connection is encrypted, but the server's owner can read your mail and instant messages.");
+        lstrcpy(problem, tr("This server is too old for encrypted messages. Your connection is encrypted, but the server's owner can read your mail and instant messages."));
     }
     if (v->far_side.locks_mail && !(v->mail = mail_new(&v->far_side, folder, to_aol, v))) hang_up(v);
     else if (v->far_side.early_size && !from_server(v, v->far_side.early, v->far_side.early_size)) hang_up(v);

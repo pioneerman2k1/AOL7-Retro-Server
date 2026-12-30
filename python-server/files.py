@@ -88,7 +88,7 @@ class Upload:
     """``locked`` if a relay gives the bytes, with add(), before the request they belong to."""
 
     def __init__(self, size: int, locked: bool = False):
-        self.locked, self.tag = locked, b""
+        self.locked, self.tag, self.tags = locked, b"", {}
         self.size, self.unpacker = size, Unpacker(size)
         self.expected, self.finished = 1, False
 

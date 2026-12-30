@@ -26,7 +26,7 @@ PATIENCE = 5  # seconds for a server to answer
 
 def tls_context(cert: Path) -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.check_hostname = False  # the exact certificate is required instead of a name
     context.load_verify_locations(cert)
     return context

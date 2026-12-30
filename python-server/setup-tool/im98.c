@@ -19,6 +19,7 @@
 #include <windows.h>
 #include "libc98.h"
 #include "im98.h"
+#include "words.h"
 
 #define NETWORK_HEAD 40
 #define FIN 1
@@ -117,13 +118,14 @@ const BYTE *talk_away(const struct talk *t, size_t *size) {
 
 /* Byte "i" of a sentence that fills "size" bytes. */
 static BYTE sentence(const char *const *choice, size_t i, size_t size, BOOL wide) {
+    const char *text;
     size_t length;
     if (wide) {
         if (!(i & 1)) return 0;
         i /= 2, size /= 2;
     }
-    while ((length = lstrlen(*choice)) > size) choice++;
-    return i < length ? (*choice)[i] : ' ';
+    while ((length = lstrlen(text = tr(*choice))) > size) choice++;
+    return i < length ? text[i] : ' ';
 }
 
 BOOL im_automatic(const struct im *im) {
@@ -176,9 +178,10 @@ static void arriving(struct talk *t, struct side *s) {
     memcpy(im->text, OPEN, 17);
     im->text[2] = (im->size - 4) >> 8, im->text[3] = (BYTE)(im->size - 4);
     im->text[11] = (im->size - 13) >> 8, im->text[12] = (BYTE)(im->size - 13);
-    words = sizeof CLOSED - 1 < im->size - 17 ? sizeof CLOSED - 1 : im->size - 17;
+    words = lstrlen(tr(CLOSED));
+    if (words > im->size - 17) words = im->size - 17;
     memset(im->text + 17, ' ', im->size - 17);
-    memcpy(im->text + 17, CLOSED, words);
+    memcpy(im->text + 17, tr(CLOSED), words);
 }
 
 /* One byte of the fields, on its way to AOL. */
@@ -188,6 +191,7 @@ static void put_back(struct side *s, BYTE *b) {
     else {
         if (s->how == CHECK && (s->im.channel[0] || s->im.channel[1] != 1 || (i < sizeof OPEN - 1 && OPEN[i] != 0xFF && OPEN[i] != *b))) s->how = BLANK;
         if (s->how == BLANK) *b = 0;
+        else if (i >= 17 && i < sizeof OPEN - 1) *b = tr(OPEN_AWAY)[i - 17]; /* of the same size in every language */
     }
 }
 
@@ -274,6 +278,7 @@ static void away_arriving(struct talk *t, struct side *s, BYTE *b) {
     else if (s->how == SAY_LOCKED) *b = sentence(LOCKED_AWAY, i, size, s->wide);
     else if (s->how == SAY_BUDDIES) *b = sentence(FOR_BUDDIES, i, size, s->wide);
     else if (s->how == BLANK) *b = ' ';
+    else if (i < sizeof OPEN_AWAY - 1) *b = tr(OPEN_AWAY)[i];
 }
 
 static void message_byte(struct talk *t, struct side *s, BYTE *b, BOOL from_aol, BOOL profile) {
@@ -402,7 +407,8 @@ static BOOL one_packet(struct talk *t, BYTE *ip, size_t size, BOOL from_aol, BOO
     if (head < 20 || head > length) return FALSE;
     data = tcp + head, i = length - head;
     there = from_aol ? tcp[2] << 8 | tcp[3] : tcp[0] << 8 | tcp[1];
-    if (there == 11523 || there == 8080) return TRUE; /* web pages (tunnel.py) */
+    if (there == 11523 || there == 8080) /* web pages (tunnel.py). The server says where AOL connects to, so its messages could come here too: they never leave this way */
+        return !(from_aol && i && data[0] == 0x2A && (i == 1 || (data[1] && data[1] <= 5)));
     port = from_aol ? tcp : tcp + 2;
     number = u32(tcp + 4);
     if (tcp[13] & SYN) {

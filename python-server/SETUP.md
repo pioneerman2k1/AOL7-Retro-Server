@@ -61,7 +61,9 @@ Visual Studio's C++ tools. The first time it fetches the encryption libraries.
 
 **Run it.** Copy it to the old computer, by CD, floppy or network, close AOL and start it.
 
-1. It finds AOL by itself. If not, click **Browse**.
+1. Choose **English** or **Deutsch**. It starts in English. The choice is kept for the messages of **Start AOL** as well, and does not
+   depend on the language of AOL itself. To change it later, run the program again, choose, and click **Set up**.
+   Then it finds AOL by itself. If not, click **Browse**.
 2. Type `<server address>`. With **Dial-up modem sounds** ticked, as it is at first, AOL acts
    out a phone call, with sound, each time it signs on. No modem or phone line is used. Take the tick out to sign on
    20 seconds faster.
@@ -283,7 +285,8 @@ sees who writes to whom, when, and how much, but not the words, the files or the
   away message: people who are not on your list get a general sentence instead. Your PC keeps its own record of whom you added, so
   the server cannot add anybody. Buddies you added on another computer do not count on this one, unless you copy the folder `mailkeys`.
   If a buddy's key changed, they can read it again once you have sent them a message and accepted the new key.
-- **Same version.** Fonts and colors in chat need the newest `aol7patch.exe`. With an older one people see and write plain text, and
+- **Same version.** Update the server first, then `aol7patch.exe` on every PC. An older one shows mail with an attached file from a newer one as
+  "(Locked with another key)"; mail without a file works both ways. Fonts and colors in chat need the newest `aol7patch.exe`. With an older one people see and write plain text, and
   with the oldest, which encrypt only mail and instant messages, they cannot enter encrypted rooms.
 - **Keep a copy of your key.** It is made at the first sign-on and kept in the folder `mailkeys` in AOL's folder.
   Without it, mail you received can never be read again, by anyone. Copy the folder to a floppy or CD, and
@@ -294,11 +297,16 @@ sees who writes to whom, when, and how much, but not the words, the files or the
 What it does not do:
 
 - Mail to an internet address (with an @) leaves readable. One mail cannot go to both members and the internet.
-- Somebody who receives a file could, together with the server's owner, swap it for others who got the same mail.
 - Chat rooms that anyone can enter, message boards, web pages, buddy lists and profiles are encrypted only on the way. The server can read them.
 - Windows 98 cannot protect the key itself. Whoever uses or breaks into the old computer can read its mail and use its name.
-- Nobody outside this project has checked how messages are locked. It is built from well-known parts, but do
-  not trust your life to it. A server changed by a dishonest owner could also show members a false window.
+- **It protects against a server that is read, not fully against one that was built to cheat.** The server makes the windows that AOL shows.
+  A dishonest owner could change it to show a false window that looks like the real one, and whatever a member types there is theirs. A
+  stolen disk, a curious owner or somebody who listens on the way gets nothing but locked words.
+- The server can keep a message back, and the dates of mail are what it says they are.
+- The first time you write to someone, their key is taken as the server gives it. Only comparing the codes shows whether it is right.
+- Whoever steals your key can read your messages, old ones included, and can also pretend to you to be somebody else.
+- Nobody outside this project has checked how messages are locked. It is built from well-known parts and was
+  reviewed within the project, with tests that attack it (`test_attacks.py`), but do not trust your life to it.
 
 ### Without the setup program's encryption
 
@@ -328,7 +336,8 @@ is also there, change both, or delete the German one.
 Words in windows are in `german.py`.
 
 **The German translation should be reviewed by a native speaker.** None has read it yet. Corrections are welcome: the pages are in
-`content/de`, the words in windows in `german.py`, and the words in pictures in `pictures/draw.py`.
+`content/de`, the words in windows in `german.py`, the words in pictures in `pictures/draw.py`, and what `aol7patch.exe` says in
+`setup-tool/words.c`.
 
 ## If something goes wrong
 

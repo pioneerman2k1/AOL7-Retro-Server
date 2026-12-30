@@ -43,9 +43,11 @@ MAIN = """
 #include <windows.h>
 #include "picotls.h"
 #include "relay98.h"
+#include "words.h"
 void start(void) {
     static BYTE cert[MAX_CERT];
     size_t size;
+    speak_german(GetFileAttributes("german") != 0xFFFFFFFF);
     if (relay_certificate("server.crt", cert, &size)) relay_run(relay_open(), ".", "127.0.0.1", cert, size);
     ExitProcess(1);
 }
@@ -74,7 +76,7 @@ class Relay:
         (folder / "main.c").write_text(MAIN)
         libs, cifra = TOOL / "libs" / "picotls", TOOL / "libs" / "picotls" / "deps" / "cifra" / "src"
         includes = (TOOL / "libc98", TOOL, libs / "include", cifra, libs / "deps" / "micro-ecc", TOOL / "libs" / "mlkem-native" / "mlkem")
-        sources = [TOOL / f"{name}.c" for name in ("relay98", "secure", "mail98", "im98", "buddies98", "styled98", "seal", "unpack")]
+        sources = [TOOL / f"{name}.c" for name in ("words", "relay98", "secure", "mail98", "im98", "buddies98", "styled98", "seal", "unpack")]
         subprocess.run([CLANG, "--target=i686-pc-windows-msvc", "-march=pentium", "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
                         "-fno-stack-protector", "-fuse-ld=lld", "-Wno-everything", "-DLIBC98_NET", "-DTEST", "-DSILENCE=4",
                         "-D__thread=", "-DPTLS_HAVE_LOG=0", "-DPTLS_MINICRYPTO_HAVE_X25519MLKEM768=1", "-DuECC_PLATFORM=uECC_arch_other",
@@ -492,7 +494,8 @@ class LockedMailTests(unittest.TestCase):
                     self.assertEqual(dict(found)[mail.FILE_NAME], b"noon%d.txt\0" % number)
                     self.assertEqual(who.take(number), (b"noon%d.txt" % number, data))
         self.assertTrue(all(len(r) == 4 or r[4:] == b"\2\2" for r in requests))
-        kept = self.post.db.execute("select name, data, tag from file").fetchall()
+        kept = self.post.db.execute("select name, data, file_tag.tag from file join file_tag using (message)").fetchall()
+        self.assertEqual(len(kept), 8)  # each file has a tag of its own for the sender and for the receiver
         self.assertEqual({(len(name), len(tag)) for name, _, tag in kept}, {(sealed.FILE_NAME_SIZE, sealed.FILE_TAG_SIZE)})
         self.assertFalse(any(b"noon" in name + data for name, data, _ in kept))
         for log in (self.folder / "captures").iterdir():
@@ -510,6 +513,7 @@ class LockedMailTests(unittest.TestCase):
         ann, bob = self.both()
         self.assertSent(ann.attach(b"Bob Bee", b"a.exe", bytes(9000)))
         self.post.db.execute("update file set name=?, tag=?", (b"virus.exe", b""))
+        self.post.db.execute("delete from file_tag")
         bob.say(mail.OPEN, fdo.atom(mail.WHICH, b"\0\0\0\1"))
         found = []
         while (fdo.WAIT_OFF, b"") not in found:

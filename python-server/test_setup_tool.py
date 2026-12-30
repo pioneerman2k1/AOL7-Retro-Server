@@ -25,7 +25,7 @@ class SetupToolTests(unittest.TestCase):
         cls.folder = Path(tempfile.mkdtemp())
         library = cls.folder / "tool.dll"
         subprocess.run([CLANG, "-shared", "-DTEST", "-Wno-deprecated-declarations", "-o", library, TOOL / "aol7patch.c",
-                        "-luser32", "-lshell32", "-ladvapi32", "-lwsock32", "-lole32"], check=True, capture_output=True)
+                        "-luser32", "-lshell32", "-ladvapi32", "-lwsock32", "-lole32", "-Wl,/export:tr", "-Wl,/export:speak_german"], check=True, capture_output=True)
         cls.tool = ctypes.CDLL(str(library))
         cls.tool.crc32.restype = ctypes.c_uint32
         cls.tool.patch_client.restype = cls.tool.change_hosts.restype = cls.tool.set_sounds.restype = cls.tool.set_servers.restype = ctypes.c_char_p
@@ -146,6 +146,24 @@ class SetupToolTests(unittest.TestCase):
         (self.aol / "192.0.2.10.crt").write_bytes(b"certificate")
         self.assertIsNone(self.keep())
         self.assertEqual(self.contents(), before)
+
+    def test_language(self):
+        """English unless German was chosen; Start AOL asks for the same choice."""
+        folder, before = os.fsencode(self.aol), self.contents()
+        self.assertFalse(self.tool.wants_german(folder) or self.tool.wants_german(b""))
+        for _ in range(2):
+            self.assertTrue(self.tool.save_language(folder, True))
+            self.assertTrue(self.tool.wants_german(folder))
+        for _ in range(2):  # English, and Undo
+            self.assertTrue(self.tool.save_language(folder, False))
+            self.assertEqual(self.contents(), before)
+        self.tool.tr.restype = ctypes.c_char_p
+        self.assertEqual(self.tool.tr(b"&Remove"), b"&Remove")
+        self.tool.speak_german(True)
+        self.assertEqual(self.tool.tr(b"Close"), "Schließen".encode("cp1252"))
+        self.assertEqual(self.tool.tr(b"not known"), b"not known")
+        self.tool.speak_german(False)
+        self.assertEqual(self.tool.tr(b"Close"), b"Close")
 
     def shortcut(self, path, target):
         path.parent.mkdir(parents=True, exist_ok=True)

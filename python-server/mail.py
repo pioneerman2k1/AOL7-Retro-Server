@@ -72,6 +72,7 @@ class File:
     data: bytes = b""
     tag: bytes = b""
     size: int = 0
+    tags: dict = None  # one for each member who can open it; older relays make only ``tag``
 
 
 class Draft:
@@ -177,6 +178,7 @@ class Mail:
             create table if not exists sealed (message integer primary key, head blob, sender_key blob);
             create table if not exists lock (message integer, owner text, box blob, primary key (message, owner));
             create table if not exists file (message integer primary key, name blob, size integer, data blob, tag blob);
+            create table if not exists file_tag (message integer, owner text, tag blob, primary key (message, owner));
             create table if not exists refused (owner text, sender text, primary key (owner, sender));
             create table if not exists receipt (message integer, owner text, primary key (message, owner));
             create trigger if not exists detach after delete on message begin
@@ -186,6 +188,9 @@ class Mail:
             create trigger if not exists unseal after delete on message begin
                 delete from sealed where message = old.id;
                 delete from lock where message = old.id;
+            end;
+            create trigger if not exists untag after delete on message begin
+                delete from file_tag where message = old.id;
             end;
         """)
 
@@ -199,7 +204,7 @@ class Mail:
     def forget(self, owner: str):
         """Erase a mailbox. What this member sent stays in the mailboxes of others."""
         with self.lock, self.db:
-            for table in ("box", "member_key", "lock", "receipt", "refused"):
+            for table in ("box", "member_key", "lock", "file_tag", "receipt", "refused"):
                 self.db.execute(f"delete from {table} where owner=?", (key(owner),))
             self.db.execute("delete from message where id not in (select message from box)")
 
@@ -238,7 +243,8 @@ class Mail:
     def file(self, owner: str, number: int, whole: bool = False):
         """What is attached to a message of this member, or None. ``whole`` includes the data."""
         with self.lock:
-            found = self.db.execute(f"select name, {'data' if whole else 'null'}, tag, size from file join box using (message)"
+            found = self.db.execute(f"select name, {'data' if whole else 'null'},"
+                                    " coalesce((select tag from file_tag t where t.message = file.message and t.owner = box.owner), tag), size from file join box using (message)"
                                     " where owner=? and message=?", (key(owner), number)).fetchone()
         return found and File(*found)
 
@@ -308,6 +314,7 @@ class Mail:
                 self.db.executemany("insert into lock values (?,?,?)", [(message, owner, box) for owner, box in locked.boxes.items()])
             if file:
                 self.db.execute("insert into file values (?,?,?,?,?)", (message, file.name, len(file.data), file.data, file.tag))
+                self.db.executemany("insert into file_tag values (?,?,?)", [(message, owner, tag) for owner, tag in (file.tags or {}).items()])
             if draft.receipt:
                 self.db.executemany("insert into receipt values (?,?)", [(message, owner) for owner in receivers if owner != key(sender)])
             self.db.executemany("insert into box (owner, message, list) values (?,?,?)",

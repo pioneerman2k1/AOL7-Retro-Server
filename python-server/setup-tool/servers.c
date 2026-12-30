@@ -6,6 +6,7 @@
 
 #define SERVERS_FILE "\\aol7servers.txt"
 #define STARTER_FILE "\\" STARTER_NAME
+#define LANGUAGE_FILE "\\aol7language.txt" /* only there if German was chosen */
 
 /* Reads one address per line; empty lines and lines with # are skipped, repeats left out.
    Returns how many, or -1 if a line is no address or there are too many. */
@@ -48,6 +49,23 @@ API BOOL wants_sounds(const char *folder) {
     if (!*folder || lstrlen(folder) > 200) return TRUE;
     join(path, folder, SERVERS_FILE);
     return GetFileAttributes(path) == 0xFFFFFFFF || has_sounds(folder);
+}
+
+/* Whether German was chosen for this AOL. */
+API BOOL wants_german(const char *folder) {
+    char path[MAX_PATH + 32];
+    if (!*folder || lstrlen(folder) > 200) return FALSE;
+    join(path, folder, LANGUAGE_FILE);
+    return GetFileAttributes(path) != 0xFFFFFFFF;
+}
+
+/* Keeps the choice for Start AOL. FALSE if that is not possible. */
+API BOOL save_language(const char *folder, BOOL german) {
+    char path[MAX_PATH + 32];
+    if (!*folder || lstrlen(folder) > 200) return !german;
+    join(path, folder, LANGUAGE_FILE);
+    if (german) return replace(path, "Deutsch\r\n", 9);
+    return DeleteFile(path) || GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
 static BOOL save_servers(const char *path, char list[][16], int count) {

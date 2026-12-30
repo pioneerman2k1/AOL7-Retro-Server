@@ -10,6 +10,12 @@
 #define ID_UP 109
 #define ID_DOWN 110
 #define ID_REMOVE 111
+#define ID_ENGLISH 112
+#define ID_GERMAN 113
+#define ID_FOLDER_NAME 114 /* the words beside the fields */
+#define ID_SERVER_NAME 115
+#define ID_LIST_NAME 116
+#define ID_NOTE 117
 #define ID_STARTING 2 /* the window of the copy that starts AOL */
 #define ID_SOUND 201 /* the .wav file inside the program */
 #define ID_SETUP 1 /* IDOK: Enter presses it */

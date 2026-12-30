@@ -182,7 +182,7 @@ class Link:
                 except files.Unreadable:
                     out += self._no_file("The attached file could not be read.")
             elif kind == sealed.FILE_TAG and self.upload:
-                self.upload.tag = body[:sealed.FILE_TAG_SIZE]
+                self.upload.tag, self.upload.tags = sealed.file_tags(body)
             elif kind == sealed.INSTANT:
                 self.instant.locked(body, accounts.key(self.name), self.post.get_key(self.name))
             elif kind == sealed.NOT_INSTANT:
@@ -1043,13 +1043,13 @@ class Link:
         if not self.upload.finished:
             return answer
         (draft, locked), upload = self.sending, self.upload
-        if locked and len(upload.tag) != sealed.FILE_TAG_SIZE:
+        if locked and not upload.tag or upload.tags and set(upload.tags) != set(locked.boxes):
             return answer + self._no_file("Not sent. The attached file was not encrypted.")
         self.sending = self.upload = None
         answer += self._data(files.over())
         try:
             self.post.send(self.name, draft, self._members(), locked,
-                           mail.File(self.locked_name if locked else draft.file_name or b"file", upload.data, upload.tag))
+                           mail.File(self.locked_name if locked else draft.file_name or b"file", upload.data, upload.tag, tags=upload.tags))
         except mail.Refused as reason:
             return answer + self._stream(mail.not_sent(str(reason)))
         self.record({"dir": "note", "type": "mail sent", "payload": f"{self.name}, with a file"})
@@ -1363,7 +1363,7 @@ class Server(socketserver.ThreadingTCPServer):
 
 def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(cert, key)
     context.set_alpn_protocols([sealed.PROTOCOL])  # for relays that offer it; others connect without
     return context

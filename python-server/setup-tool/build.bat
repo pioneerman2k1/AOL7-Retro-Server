@@ -28,8 +28,8 @@ for %%f in (%P%\lib\picotls.c %P%\lib\hpke.c %P%\lib\cifra\x25519.c %P%\lib\cifr
 )
 python ..\dialsound.py dialup.wav || exit /b 1
 llvm-rc /fo aol7patch.res aol7patch.rc || exit /b 1
-for %%f in (aol7patch relay98 secure mail98 im98 buddies98 styled98 seal unpack libc98\libc98) do clang %COMMON% -Ilibs\mlkem-native\mlkem -DLIBC98_NET -Os -Wall -Wno-deprecated-declarations -o %%f.o %%f.c || exit /b 1
-clang --target=i686-pc-windows-msvc -nostdlib -fuse-ld=lld -o aol7patch.exe aol7patch.o relay98.o secure.o mail98.o im98.o buddies98.o styled98.o seal.o unpack.o libc98\libc98.o aol7patch.res libs\obj\*.obj ^
+for %%f in (aol7patch words relay98 secure mail98 im98 buddies98 styled98 seal unpack libc98\libc98) do clang %COMMON% -Ilibs\mlkem-native\mlkem -DLIBC98_NET -Os -Wall -Wno-deprecated-declarations -o %%f.o %%f.c || exit /b 1
+clang --target=i686-pc-windows-msvc -nostdlib -fuse-ld=lld -o aol7patch.exe aol7patch.o words.o relay98.o secure.o mail98.o im98.o buddies98.o styled98.o seal.o unpack.o libc98\libc98.o aol7patch.res libs\obj\*.obj ^
   -lkernel32 -luser32 -ladvapi32 -lshell32 -lwsock32 -lole32 "%HELPERS%" ^
   -Xlinker /entry:start -Xlinker /subsystem:windows,4.0 -Xlinker /osversion:4.0 -Xlinker /safeseh:no ^
   -Xlinker /dynamicbase:no -Xlinker /nxcompat:no -Xlinker /opt:ref -Xlinker /Brepro || exit /b 1

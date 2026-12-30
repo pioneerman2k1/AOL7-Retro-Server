@@ -1,28 +1,31 @@
 #include <windows.h>
 #include "aol7patch.h"
 
-ID_WINDOW DIALOG 0, 0, 260, 236
+ID_WINDOW DIALOG 0, 0, 260, 252
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE
 CAPTION "AOL 7.0 private server setup"
 FONT 8, "MS Sans Serif"
 BEGIN
-    LTEXT         "&AOL folder:", -1, 8, 12, 56, 10
-    COMBOBOX      ID_FOLDER, 66, 10, 132, 80, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON    "&Browse...", ID_BROWSE, 204, 9, 48, 14
-    LTEXT         "Ser&ver address:", -1, 8, 32, 56, 10
-    EDITTEXT      ID_SERVER, 66, 30, 132, 13, ES_AUTOHSCROLL
-    PUSHBUTTON    "A&dd", ID_ADD, 204, 29, 48, 14
-    LTEXT         "Tried in this order:", -1, 8, 50, 56, 20
-    LISTBOX       ID_LIST, 66, 48, 132, 50, LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP
-    PUSHBUTTON    "U&p", ID_UP, 204, 48, 48, 14
-    PUSHBUTTON    "Do&wn", ID_DOWN, 204, 64, 48, 14
-    PUSHBUTTON    "&Remove", ID_REMOVE, 204, 80, 48, 14
-    LTEXT         "Encrypted if the server's certificate is beside this program.", -1, 66, 102, 186, 10
-    AUTOCHECKBOX  "Dial-up &modem sounds (adds 20 seconds)", ID_SOUNDS, 66, 116, 186, 11, WS_TABSTOP
-    EDITTEXT      ID_STATUS, 8, 134, 244, 74, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
-    DEFPUSHBUTTON "&Set up", ID_SETUP, 88, 215, 50, 14
-    PUSHBUTTON    "&Undo", ID_UNDO, 144, 215, 50, 14
-    PUSHBUTTON    "Close", IDCANCEL, 202, 215, 50, 14
+    LTEXT         "Language / Sprache:", -1, 8, 9, 74, 10
+    AUTORADIOBUTTON "English", ID_ENGLISH, 84, 8, 50, 11, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Deutsch", ID_GERMAN, 138, 8, 60, 11
+    LTEXT         "&AOL folder:", ID_FOLDER_NAME, 8, 28, 56, 10
+    COMBOBOX      ID_FOLDER, 66, 26, 132, 80, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON    "&Browse...", ID_BROWSE, 202, 25, 50, 14
+    LTEXT         "Ser&ver address:", ID_SERVER_NAME, 8, 48, 56, 10
+    EDITTEXT      ID_SERVER, 66, 46, 132, 13, ES_AUTOHSCROLL
+    PUSHBUTTON    "A&dd", ID_ADD, 202, 45, 50, 14
+    LTEXT         "Tried in this order:", ID_LIST_NAME, 8, 66, 56, 20
+    LISTBOX       ID_LIST, 66, 64, 132, 50, LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON    "U&p", ID_UP, 202, 64, 50, 14
+    PUSHBUTTON    "Do&wn", ID_DOWN, 202, 80, 50, 14
+    PUSHBUTTON    "&Remove", ID_REMOVE, 202, 96, 50, 14
+    LTEXT         "Encrypted if the server's certificate is beside this program.", ID_NOTE, 8, 118, 246, 10
+    AUTOCHECKBOX  "Dial-up &modem sounds (adds 20 seconds)", ID_SOUNDS, 8, 132, 246, 11, WS_TABSTOP
+    EDITTEXT      ID_STATUS, 8, 150, 244, 74, ES_MULTILINE | ES_READONLY | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON "&Set up", ID_SETUP, 88, 231, 50, 14
+    PUSHBUTTON    "&Undo", ID_UNDO, 144, 231, 50, 14
+    PUSHBUTTON    "Close", IDCANCEL, 202, 231, 50, 14
 END
 
 ID_STARTING DIALOG 0, 0, 200, 40

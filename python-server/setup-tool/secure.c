@@ -25,16 +25,24 @@ void secure_stir(const void *more, size_t size) {
     BYTE digest[32];
     cf_sha256_context hash;
     HCRYPTPROV provider = 0;
+    BOOL good = seeded;
     int i;
     memset(&seed, 0, sizeof seed);
+    cf_sha256_init(&hash);
     if (!seeded) {
         if (CryptAcquireContextA(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
-            CryptGenRandom(provider, sizeof seed.windows, seed.windows);
+            good = CryptGenRandom(provider, sizeof seed.windows, seed.windows);
             CryptReleaseContext(provider, 0);
         }
         for (i = 0; i < 64; i++) { /* how long short waits take */
             if (i % 8 == 0) Sleep(1);
             seed.jitter[i] = (BYTE)cycles();
+        }
+        for (i = 0; !good && i < 512; i++) { /* Windows gave nothing, so this has to be enough: a few seconds */
+            Sleep(1);
+            seed.cycles = cycles();
+            QueryPerformanceCounter(&seed.counter);
+            cf_sha256_update(&hash, &seed, sizeof seed);
         }
     }
     QueryPerformanceCounter(&seed.counter);
@@ -47,7 +55,6 @@ void secure_stir(const void *more, size_t size) {
     seed.process = GetCurrentProcessId();
     seed.thread = GetCurrentThreadId();
     seed.message = GetMessagePos();
-    cf_sha256_init(&hash);
     cf_sha256_update(&hash, &seed, sizeof seed);
     if (size) cf_sha256_update(&hash, more, size);
     cf_sha256_digest_final(&hash, digest);

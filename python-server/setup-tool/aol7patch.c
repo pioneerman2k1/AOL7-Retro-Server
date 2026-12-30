@@ -3,7 +3,7 @@
  * It does what SETUP.md describes by hand: turns off the security handshake (one byte
  * in tool\sec.cct, see patch_client.py) and points AmericaOnline.aol.com at the server
  * in the hosts file. With several servers it picks one each time AOL is started
- * (servers.c). For a server whose certificate it has, it encrypts everything (relay98.c). It can also add the sounds of dialing in (dialup.c). Undo reverses everything.
+ * (servers.c). For a server whose certificate it has, it encrypts everything (relay98.c). It can also add the sounds of dialing in (dialup.c). It speaks English or German (words.c). Undo reverses everything.
  *
  * Runs on Windows 98 and later: only old Windows calls, and no C library. See build.bat.
  */
@@ -12,6 +12,10 @@
 #include <shlobj.h>
 #include "aol7patch.h"
 #include "relay98.h"
+#include "words.h"
+#ifdef TEST
+#include "words.c"
+#endif
 
 #define AOL_NAME "AmericaOnline.aol.com"
 #define AOL_PORT 5190
@@ -315,17 +319,17 @@ static void find_aol(HWND list) {
 }
 
 static void say(HWND window, const char *text) {
-    SetDlgItemText(window, ID_STATUS, text);
+    SetDlgItemText(window, ID_STATUS, tr(text));
     UpdateWindow(window);
 }
 
 /* The first server that answers, or -1. Tells the window which one it is trying. A server with
    a certificate in AOL's folder is only ever used encrypted. */
 static int find_server(HWND window, int status, const char *folder, char list[][16], int count) {
-    char text[80], path[MAX_PATH + 32];
+    char text[100], path[MAX_PATH + 32];
     int i;
     for (i = 0; i < count; i++) {
-        wsprintf(text, "Checking server %d of %d: %s", i + 1, count, list[i]);
+        wsprintf(text, tr("Checking server %d of %d: %s"), i + 1, count, list[i]);
         SetDlgItemText(window, status, text);
         UpdateWindow(window);
         UpdateWindow(GetDlgItem(window, status));
@@ -444,7 +448,7 @@ static void browse(HWND window) {
     memset(&ask, 0, sizeof ask);
     ask.hwndOwner = window;
     ask.pszDisplayName = path;
-    ask.lpszTitle = "Choose the folder AOL 7.0 is installed in.";
+    ask.lpszTitle = tr("Choose the folder AOL 7.0 is installed in.");
     ask.ulFlags = BIF_RETURNONLYFSDIRS;
     choice = SHBrowseForFolder(&ask);
     if (choice && SHGetPathFromIDList(choice, path)) SetDlgItemText(window, ID_FOLDER, path);
@@ -484,7 +488,8 @@ static BOOL replace_icons(HWND window, const char *folder) {
 }
 
 static void run(HWND window, BOOL undo) {
-    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH + 32], desktop[MAX_PATH] = "", list[MAX_SERVERS][16], message[1600];
+    char folder[MAX_PATH], hosts[MAX_PATH], program[MAX_PATH + 32], desktop[MAX_PATH] = "", list[MAX_SERVERS][16];
+    static char message[3000];
     const char *problem, *silent, *unlisted;
     BOOL known = FALSE, icons = TRUE, starter;
     int count = 0, found = -1, encrypted = 0;
@@ -498,7 +503,7 @@ static void run(HWND window, BOOL undo) {
         }
     }
     if ((problem = patch_client(folder, undo, &known))) {
-        wsprintf(message, "%s\r\n\r\nNothing was changed.", problem);
+        wsprintf(message, tr("%s\r\n\r\nNothing was changed."), tr(problem));
         say(window, message);
         return;
     }
@@ -513,7 +518,7 @@ static void run(HWND window, BOOL undo) {
         cert_path(program, folder, list[found < 0 ? 0 : found]);
     }
     if ((problem = change_hosts(hosts, undo ? NULL : GetFileAttributes(program) != 0xFFFFFFFF ? "127.0.0.1" : list[found < 0 ? 0 : found]))) {
-        wsprintf(message, "%s\r\n\r\nOnly half done: AOL itself was %s.", problem, undo ? "restored" : "prepared");
+        wsprintf(message, tr(undo ? "%s\r\n\r\nOnly half done: AOL itself was restored." : "%s\r\n\r\nOnly half done: AOL itself was prepared."), tr(problem));
         say(window, message);
         return;
     }
@@ -524,31 +529,32 @@ static void run(HWND window, BOOL undo) {
     unlisted = set_servers(folder, desktop, program, list, count, encrypted > 0);
     if (starter && !unlisted) icons = replace_icons(window, folder);
     silent = run_sounds(window, folder, undo);
+    save_language(folder, !undo && IsDlgButtonChecked(window, ID_GERMAN) == BST_CHECKED); /* else Start AOL speaks English */
     show_sounds(window, folder);
     if (undo) {
-        wsprintf(message, silent ? "Undone, except for the dial-up sounds. %s" : "Undone. AOL is as it was before.", silent);
-        if (!icons) lstrcat(message, "\r\n\r\nSome of AOL's own icons could not be put back. They are in the folder aol7icons in AOL's folder.");
+        wsprintf(message, tr(silent ? "Undone, except for the dial-up sounds. %s" : "Undone. AOL is as it was before."), silent ? tr(silent) : "");
+        if (!icons) lstrcat(message, tr("\r\n\r\nSome of AOL's own icons could not be put back. They are in the folder aol7icons in AOL's folder."));
         say(window, message);
         return;
     }
-    if (found < 0) lstrcpy(message, count > 1 ? "AOL is ready, but none of the servers answers right now." :
-                           "AOL is ready, but the server does not answer right now. Check the address, and that the server is running.");
-    else if (count > 1) wsprintf(message, "AOL is ready. Server %d (%s) is the first that answers.", found + 1, list[found]);
-    else lstrcpy(message, "AOL is ready, and the server answers.");
-    if (encrypted == count) lstrcat(message, "\r\n\r\nEncrypted: everything is encrypted on this computer before it leaves.");
-    else lstrcat(message, encrypted ? "\r\n\r\nSome of these servers are NOT encrypted: their certificate is missing."
-                 : "\r\n\r\nNOT encrypted: use this only on a network you trust, or ask the server's owner for the certificate.");
-    if (unlisted) lstrcat(message, encrypted ? "\r\n\r\nAOL cannot connect yet. " : "\r\n\r\nOnly one server will be used. "), lstrcat(message, unlisted);
-    else if (count == 1 && encrypted) lstrcat(message, "\r\n\r\nAlways use Start AOL on the desktop: it does the encryption.");
-    else if (count > 1) lstrcat(message, "\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
-                                "You need an account on each of them.");
-    if (starter && !unlisted) lstrcat(message, icons ? "\r\n\r\nStart AOL also replaces AOL's own icons on the desktop and in the Start menu. "
+    if (found < 0) lstrcpy(message, tr(count > 1 ? "AOL is ready, but none of the servers answers right now." :
+                           "AOL is ready, but the server does not answer right now. Check the address, and that the server is running."));
+    else if (count > 1) wsprintf(message, tr("AOL is ready. Server %d (%s) is the first that answers."), found + 1, list[found]);
+    else lstrcpy(message, tr("AOL is ready, and the server answers."));
+    if (encrypted == count) lstrcat(message, tr("\r\n\r\nEncrypted: everything is encrypted on this computer before it leaves."));
+    else lstrcat(message, tr(encrypted ? "\r\n\r\nSome of these servers are NOT encrypted: their certificate is missing."
+                 : "\r\n\r\nNOT encrypted: use this only on a network you trust, or ask the server's owner for the certificate."));
+    if (unlisted) lstrcat(message, tr(encrypted ? "\r\n\r\nAOL cannot connect yet. " : "\r\n\r\nOnly one server will be used. ")), lstrcat(message, tr(unlisted));
+    else if (count == 1 && encrypted) lstrcat(message, tr("\r\n\r\nAlways use Start AOL on the desktop: it does the encryption."));
+    else if (count > 1) lstrcat(message, tr("\r\n\r\nFrom now on, use Start AOL on the desktop: it picks the first server in your list that answers. "
+                                "You need an account on each of them."));
+    if (starter && !unlisted) lstrcat(message, tr(icons ? "\r\n\r\nStart AOL also replaces AOL's own icons on the desktop and in the Start menu. "
                                       "The one beside the clock is gone after the next restart. Undo brings them back."
-                                      : "\r\n\r\nSome of AOL's own icons could not be replaced. Do not use them.");
-    lstrcat(message, "\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On. "
-                     "No such location in the list? Click Setup, Expert Setup, and choose TCP/IP.");
-    if (silent) lstrcat(message, "\r\n\r\nThe dial-up sounds were not changed. "), lstrcat(message, silent);
-    if (!known) lstrcat(message, "\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works.");
+                                      : "\r\n\r\nSome of AOL's own icons could not be replaced. Do not use them."));
+    lstrcat(message, tr("\r\n\r\nIn AOL, choose Existing Member and ISP/LAN Connection, then Sign On. "
+                     "No such location in the list? Click Setup, Expert Setup, and choose TCP/IP."));
+    if (silent) lstrcat(message, tr("\r\n\r\nThe dial-up sounds were not changed. ")), lstrcat(message, tr(silent));
+    if (!known) lstrcat(message, tr("\r\n\r\nThis version of AOL was not tried with the server yet. Please report whether it works."));
     say(window, message);
 }
 
@@ -566,6 +572,7 @@ static void start_aol(void) {
         return;
     }
     own_path(folder)[-1] = 0;
+    speak_german(wants_german(folder));
     join(path, folder, SERVERS_FILE);
     count = load_servers(path, list);
     window = CreateDialogParam(GetModuleHandle(NULL), MAKEINTRESOURCE(ID_STARTING), NULL, NULL, 0);
@@ -573,8 +580,8 @@ static void start_aol(void) {
     found = find_server(window, ID_STATUS, folder, list, count);
     if (found < 0) {
         DestroyWindow(window);
-        if (MessageBox(NULL, count ? "None of your servers answers right now. Start AOL anyway?"
-                       : "Your list of servers cannot be read. Run aol7patch again.\n\nStart AOL anyway?",
+        if (MessageBox(NULL, tr(count ? "None of your servers answers right now. Start AOL anyway?"
+                       : "Your list of servers cannot be read. Run aol7patch again.\n\nStart AOL anyway?"),
                        "Start AOL", MB_YESNO | MB_ICONEXCLAMATION) != IDYES) return;
     } else {
         hosts_path(hosts);
@@ -584,23 +591,42 @@ static void start_aol(void) {
             else if ((listener = relay_open()) == INVALID_SOCKET) problem = "The encryption could not be started. Restart the computer and try again.";
             if (problem) { /* never go on without encryption */
                 DestroyWindow(window);
-                MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
+                MessageBox(NULL, tr(problem), "Start AOL", MB_ICONEXCLAMATION);
                 return;
             }
         }
         DestroyWindow(window);
         problem = change_hosts(hosts, size ? "127.0.0.1" : list[found]);
-        if (problem) MessageBox(NULL, problem, "Start AOL", MB_ICONEXCLAMATION);
+        if (problem) MessageBox(NULL, tr(problem), "Start AOL", MB_ICONEXCLAMATION);
         else if (found) {
-            wsprintf(message, "%s does not answer, so AOL will use %s, number %d in your list.\n\n"
-                     "Sign on with your account there.", list[0], list[found], found + 1);
+            wsprintf(message, tr("%s does not answer, so AOL will use %s, number %d in your list.\n\n"
+                     "Sign on with your account there."), list[0], list[found], found + 1);
             MessageBox(NULL, message, "Start AOL", MB_ICONINFORMATION);
         }
     }
     join(path, folder, "\\aol.exe");
     if ((INT_PTR)ShellExecute(NULL, "open", path, NULL, folder, SW_SHOWNORMAL) <= 32)
-        MessageBox(NULL, "AOL could not be started.", "Start AOL", MB_ICONEXCLAMATION);
+        MessageBox(NULL, tr("AOL could not be started."), "Start AOL", MB_ICONEXCLAMATION);
     else if (size) relay_run(listener, folder, list[found], cert, size);
+}
+
+/* The window in the language that is chosen, and what to do first. */
+static void show_language(HWND window, BOOL german) {
+    static const struct { int id; const char *text; } LABELS[] = {
+        {ID_FOLDER_NAME, "&AOL folder:"}, {ID_BROWSE, "&Browse..."}, {ID_SERVER_NAME, "Ser&ver address:"}, {ID_ADD, "A&dd"},
+        {ID_LIST_NAME, "Tried in this order:"}, {ID_UP, "U&p"}, {ID_DOWN, "Do&wn"}, {ID_REMOVE, "&Remove"},
+        {ID_NOTE, "Encrypted if the server's certificate is beside this program."},
+        {ID_SOUNDS, "Dial-up &modem sounds (adds 20 seconds)"}, {ID_SETUP, "&Set up"}, {ID_UNDO, "&Undo"}, {IDCANCEL, "Close"},
+    };
+    int i;
+    speak_german(german);
+    CheckRadioButton(window, ID_ENGLISH, ID_GERMAN, german ? ID_GERMAN : ID_ENGLISH);
+    SetWindowText(window, tr("AOL 7.0 private server setup"));
+    for (i = 0; i < (int)(sizeof LABELS / sizeof *LABELS); i++) SetDlgItemText(window, LABELS[i].id, tr(LABELS[i].text));
+    say(window, SendDlgItemMessage(window, ID_FOLDER, CB_GETCOUNT, 0, 0) > 0
+        ? SendDlgItemMessage(window, ID_LIST, LB_GETCOUNT, 0, 0) > 0 ? "Close AOL, then click Set up."
+            : "Close AOL, type the server's address, and click Set up."
+        : "AOL 7.0 was not found. Install it first, or click Browse to choose its folder.");
 }
 
 static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPARAM unused) {
@@ -611,11 +637,9 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
         GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
         show_sounds(window, folder);
         show_saved_servers(window, folder);
-        say(window, SendDlgItemMessage(window, ID_FOLDER, CB_GETCOUNT, 0, 0) > 0
-            ? SendDlgItemMessage(window, ID_LIST, LB_GETCOUNT, 0, 0) > 0 ? "Close AOL, then click Set up."
-                : "Close AOL, type the server's address, and click Set up."
-            : "AOL 7.0 was not found. Install it first, or click Browse to choose its folder.");
-        return TRUE;
+        show_language(window, wants_german(folder));
+        SetFocus(GetDlgItem(window, ID_SERVER)); /* the first language would be chosen by getting it */
+        return FALSE;
     }
     if (event != WM_COMMAND) return FALSE;
     switch (LOWORD(detail)) {
@@ -629,6 +653,10 @@ static INT_PTR CALLBACK window_event(HWND window, UINT event, WPARAM detail, LPA
         browse(window);
         GetDlgItemText(window, ID_FOLDER, folder, sizeof folder);
         show_sounds(window, folder);
+        return TRUE;
+    case ID_ENGLISH:
+    case ID_GERMAN:
+        show_language(window, LOWORD(detail) == ID_GERMAN);
         return TRUE;
     case ID_ADD:
         add_typed(window);

@@ -49,6 +49,16 @@ def records(buf: bytearray) -> list:
     return found
 
 
+def file_tags(data: bytes) -> tuple:
+    """(what stands for the tag, {account key: their tag}) of an attached file. Older relays make a single one for everybody."""
+    if len(data) == FILE_TAG_SIZE:
+        return data, {}
+    size = NAME_SIZE + FILE_TAG_SIZE
+    if not data or len(data) % size:
+        raise ValueError("incomplete tags")
+    return b"own", {data[i:i + NAME_SIZE].rstrip(b"\0").decode("latin-1"): data[i + NAME_SIZE:i + size] for i in range(0, len(data), size)}
+
+
 class Instant:
     """The instant messages of one connection whose relay locks them. Each comes just before the frame it belongs to,
     in which the words are blank."""

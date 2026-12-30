@@ -270,7 +270,7 @@ WORDS = {
     "A picture can be at most {most} dots wide and high.": "Ein Bild darf höchstens {most} Punkte breit und hoch sein.",
     "You have {n} pictures on the boards. Remove some first.": "Sie haben {n} Bilder in den Foren. Bitte entfernen Sie zuerst einige.",
     # mail
-    "(No Subject)": "(Kein Betreff)",
+    "(No Subject)": "(Kein Thema)",
     "Status of Mail": "Status der eMail",
     "Unsend": "eMail zurückholen",
     "Deleted": "Gelöscht", "Not yet read": "Noch nicht gelesen", "Read on {day}": "Gelesen am {day}",
@@ -326,6 +326,8 @@ WORDS = {
     "Not sent. This could not be encrypted.": "Nicht abgeschickt. Das konnte nicht verschlüsselt werden.",
     "Not sent. Your key could not be read or saved, so this could not be encrypted.": "Nicht abgeschickt. Ihr Schlüssel konnte nicht gelesen oder gespeichert werden, daher war keine Verschlüsselung möglich.",
     "Not sent. The key of {name} has changed and you did not accept the new one.": "Nicht abgeschickt. Der Schlüssel von {name} hat sich geändert, und Sie haben den neuen nicht angenommen.",
+    "{name} has no key yet, so this could not be encrypted. They must sign on once with Start AOL and encryption.":
+        "{name} hat noch keinen Schlüssel, daher war keine Verschlüsselung möglich. Dazu ist eine Anmeldung mit Start AOL und mit Verschlüsselung nötig.",
     "Not sent. {name} has no key, so this could not be encrypted.": "Nicht abgeschickt. {name} hat keinen Schlüssel, daher war keine Verschlüsselung möglich.",
     "Not sent. People are coming and going too fast. Please try again.": "Nicht abgeschickt. Es kommen und gehen gerade zu viele Leute. Bitte versuchen Sie es noch einmal.",
     "Not sent. Mail to the internet cannot be encrypted. Send it separately from mail to members.": "Nicht abgeschickt. eMails ins Internet können nicht verschlüsselt werden. Schicken Sie sie getrennt von eMails an Mitglieder.",

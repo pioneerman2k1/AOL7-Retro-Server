@@ -161,6 +161,8 @@ def _x25519(secret, point):
         x3, z3, x2, z2 = (da + cb) ** 2 % P, x1 * (da - cb) ** 2 % P, aa * bb % P, e * (aa + 121665 * e) % P
         if k >> bit & 1:
             x2, z2, x3, z3 = x3, z3, x2, z2
+    if not x2 * z2 % P:
+        raise Locked  # a key that would make a secret everybody knows
     return (x2 * pow(z2, P - 2, P) % P).to_bytes(32, "little")
 
 
