@@ -26,7 +26,14 @@ ALIASES = {"friend": "signonafriend", "live": "aollive", "liveevents": "aollive"
            "new": "news", "whatsnew": "news", "giftshop": "shopping", "peoplefinder": "whitepages", "scoreboard": "sports", "traveldeals": "travel",
             "aolshop": "shopping", "aolsearch": "search", "researchandlearn": "research", "yell": "yellowpages",
            "classifieds": "craigslist", "currencyconverter": "quotes", "shares": "quotes", "mortgage": "money", "savings": "money", "russell": "horoscopes",
-           "cinema": "moviefone", "buildawebpage": "hometown", "computingtips": "computers", "recipies": "recipes", "holidaybargains": "lastminute", "flights": "expedia"}  # other keywords for the same thing
+           "cinema": "moviefone", "buildawebpage": "hometown", "computingtips": "computers", "recipies": "recipes", "holidaybargains": "lastminute", "flights": "expedia",
+           # German: what that build's favorite places and hot keys ask for, and the names of its menu entries
+           "wetter": "weather", "urlaub": "travel", "reise": "travel", "reisen": "travel", "homebanking": "money", "banking": "money", "finanzen": "money", "boerse": "quotes",
+           "downloads": "download", "dateisuche": "download", "boulevard": "celebrity", "kleinanzeigen": "craigslist", "nachschlagen": "reference", "nachrichten": "headlines",
+           "chatkalender": "aollive", "programm": "aollive", "foyer": "chatnow", "community": "chat", "singles": "personals", "foren": "boards", "kino": "moviefone", "musik": "music", "horoskop": "horoscopes",
+           "neu": "news", "homepage": "hometown", "freunde": "signonafriend", "post": "mailcenter", "postamt": "mailcenter", "abrechnung": "billing",
+           "hilfe": "help", "service": "help", "faq": "help", "sicherheit": "neighborhoodwatch", "uebersicht": "internet", "kalender": "calendar", "spiele": "games", "suche": "search",
+           "einkaufen": "shopping", "kindersicherung": "parentalcontrols", "telegramm": "im", "praeferenzen": "preferences", "adressbuch": "addressbook", "meinebuddies": "buddylist"}  # other keywords for the same thing
 ELSEWHERE = {"chat": "Chat Rooms", "chatnow": "Chat Now", "boards": "Boards", "calendar": "Calendar", "mailcontrols": "Mail Controls", "profile": "My Profile", "myaol": "My AOL", "mail": "Mail", "memberdirectory": "Directory", "parentalcontrols": "Parental Controls"}  # buttons can lead to these, which are not pages
 # Windows AOL asks for by number when a button or menu entry is clicked: title and keyword.
 # A page called content/<keyword>.txt takes the place of the "not available" window.
@@ -72,8 +79,21 @@ FORMS = {
     "2cc257": ("My AOL", "myaol"), "2cfa25": ("My Profile", "profile"), "2cfa2a": ("Billing", "billing"), "2cc259": ("Quick Checkout", ""), "2db23e": ("AOL Devices", "anywhere"),
     "2cf921": ("Preferences", "preferences"), "2d4d6e": ("Online Clock", "onlineclock"),
     "2cb9d3": ("Internet", "internet"), "2cb9d7": ("Newsgroups", "newsgroups"), "2cb9db": ("FTP", "tucows"), "2cfa4f": ("Dictionary", "dictionary"), "2cfa50": ("Thesaurus", "thesaurus"),
-    # both
-    "2c9310": ("AOL Help", "help"), "2c9313": ("Help With Keywords", "help"),
+    # German build
+    "2cf6ad": ("Chat", "chat"), "286506": ("Search", "search"), "29c826": ("Internet", "internet"), "2db991": ("AOL Help", "help"),
+    "2d2253": ("AOL Help", "help"), "2d224f": ("AOL Help", "help"), "2ccb02": ("AOL Help", "help"), "2d2731": ("AOL Help", "help"), "2ccad5": ("AOL Help", "help"),
+    "2d1e94": ("AOL Help", "help"), "2d9f12": ("Contact", "help"), "2d9f11": ("New Members", "help"), "2d098f": ("Online Clock", "onlineclock"),
+    "2d0990": ("Status", ""), "2d0991": ("AOL Guides", "guides"),
+    "2ccabc": ("Today", "news"), "2cd704": ("Channels", "internet"), "2ccb15": ("What's New", "news"), "2d0992": ("Internet", "internet"),
+    "2d0996": ("Create a Home Page", "hometown"), "2ccac1": ("Member Perks", ""),
+    "2ccaff": ("Search", "search"), "2d2330": ("Search", "search"), "2d2594": ("Search", "search"), "2ccb12": ("Member Directory", "memberdirectory"),
+    "2ccb0b": ("Email Addresses", "whitepages"), "2ccb8f": ("Member Directory", "memberdirectory"), "2ccbb0": ("Member Profile", "memberprofile"),
+    "2ccadd": ("Calendar", "calendar"), "2d256e": ("Passwords", "screennames"), "2d256d": ("Screen Names", "screennames"), "2d256f": ("My Profile", "profile"),
+    "2ccad7": ("Parental Controls", "parentalcontrols"), "2d256a": ("Mail Center", "mailcenter"), "2d13ec": ("Message to Pager", "sendpage"), "2d13eb": ("Fax & Voice", ""),
+    "2d13f6": ("Chat", "chat"), "2d13f7": ("Find a Chat", "chat"), "2d13f8": ("Live Events", "aollive"), "2d13fa": ("AOL Live", "aollive"),
+    "2d273d": ("Groups", "boards"), "2da853": ("Message Boards", "boards"), "2d1b58": ("Banking", "money"), "2dabb4": ("Shopping", "shopping"), "2ccae8": ("Finance", "money"), "2d12dc": ("Deleted Mail", ""),
+    # several
+    "2c9312": ("Parental Controls", "parentalcontrols"), "2c9310": ("AOL Help", "help"), "2c9313": ("Help With Keywords", "help"),
     "2c933d": ("My Profile", "profile"), "2c9342": ("Screen Names", "screennames"), "2c9343": ("Passwords", "screennames"),
     "2c931a": ("Mail Controls", "mailcontrols"), "2c9369": ("Newsgroups", "newsgroups"), "2c936a": ("FTP", "tucows"), "2c936f": ("Personals", "personals"), "2c9314": ("Billing", "billing"),
 }
@@ -97,10 +117,16 @@ PLACES = {
 }
 # Keywords for AOL services whose pages could not be found. Do not guess what they looked like.
 MISSING = {"pagingcompany": "Paging", "reportsites": "Recommend or Report Web Sites", "orderstatus": "Order Status", "radiostations": "Radio@AOL", "quickcheckout": "Quick Checkout",
-           "insidersavings": "Insider Savings", "perks": "Member Perks", "memberperks": "Member Perks"}
-# Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada), and writing an instant message (US).
+           "insidersavings": "Insider Savings", "perks": "Member Perks", "memberperks": "Member Perks",
+           # of the German build
+           "galerie": "Mitglieder-Galerie", "brieffreunde": "Brieffreunde", "citytreff": "City Treff", "flirtworld": "Flirtworld", "raetsel": "Rätsel", "panorama": "Panorama",
+           "promitest": "Promitest", "iq": "IQ-Tester", "kwizz": "Kwizz", "skat": "Skat"}
+# Menu entries and buttons for windows AOL has itself: the Buddy List (US, UK, Canada, Germany), writing an instant message (US, Germany),
+# and the mailbox (Germany: new, read and sent mail).
+# The German AOL opens new mail itself before it asks. Opening it again would leave its other two tabs empty.
 # The keywords are those of server.OWN_WINDOWS.
-OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist", "2ceeae": "im"}
+OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist", "2ceeae": "im",
+             "2d13f1": "buddylist", "2dc193": "im", "2cedb4": "", "2d12c1": "oldmail", "2d12c2": "sentmail"}
 
 
 def keywords() -> list:

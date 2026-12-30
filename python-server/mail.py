@@ -19,7 +19,7 @@ from accounts import key
 FILE = Path(__file__).with_name("mail.db")
 # requests from AOL
 LISTS = {b"m7": "new", b"m9": "old", b"m8": "sent"}
-OPEN_MAILBOX = (17, 29)  # 1D new, 1E old
+OPEN_MAILBOX = (17, 29)  # 1D new, 1E old, 1F sent
 WRITE_MAIL = (17, 54)  # a new mail, as "Write Mail" in AOL's menu
 OPEN, CHANGE, SEND, STATUS, UNSEND = b"m3", b"m2", b"mN", b"oS", b"oR"
 # mailbox atoms

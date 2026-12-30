@@ -26,9 +26,12 @@ class Channel(NamedTuple):
     sites: list
 
 
+UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
 def key(keyword: str) -> str:
-    """Capitals, spaces and punctuation do not matter, nor does "AOL keyword" in front."""
-    return re.sub(r"[^a-z0-9]", "", re.sub(r"(?i)^\s*(aol\s+)?keyword\b[\s:]*(?=\S)", "", keyword).lower())
+    """Capitals, spaces and punctuation do not matter, nor does "AOL keyword" in front (or "AOL-Stichwort"). Börse is the same as boerse."""
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"(?i)^\s*(aol[\s-]+)?(keyword|stichwort)\b[\s:]*(?=\S)", "", keyword).lower().translate(UMLAUTS))
 
 
 class Directory:

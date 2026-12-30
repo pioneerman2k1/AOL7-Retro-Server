@@ -85,14 +85,14 @@ Windows 98 that offer to install an old AOL. The old icons wait in the folder `a
 **Undo** puts AOL's files and icons back exactly and removes the addresses, the shortcut and the sounds. The `hosts` file as it was
 the first time is kept as `hosts.old`.
 
-AOL 7.0 revisions 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) have been tested with the server. If the
+AOL 7.0 revisions 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) and the German AOL 7.0 of July 2002 have been tested with the server. If the
 program says your version was not tried yet, please report whether sign-on works. The About
 item in the Help menu shows the revision.
 
 ### By hand instead
 
 1. Close AOL. Find `tool\sec.cct` in AOL's folder, usually `C:\Program Files\America Online 7.0`
-   (US) or `C:\Program Files\AOL 7.0` (UK and Canada). Copy it to the computer with Python, and keep a
+   (US) or `C:\Program Files\AOL 7.0` (UK, Canada and Germany). Copy it to the computer with Python, and keep a
    spare copy.
 2. Run `python patch_client.py <path to the copied sec.cct>`. Add `--check` to only look. It
    changes nothing if it is not certain.

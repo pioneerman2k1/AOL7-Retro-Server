@@ -24,7 +24,7 @@ import relay
 import tunnel
 import web
 import windows
-from server import Link, Server, tls_context
+from server import OWN_WINDOWS, Link, Server, tls_context
 from test_tunnel import Caller
 from tunnel import ACK, SYN, packet
 
@@ -245,12 +245,18 @@ class LinkTests(unittest.TestCase):
                          ["Someone", "SixteenLetters16", "Tester", *always])
         self.assertIsNone(self.offered("Someone", "tes ter   ", "New User  "))  # already there
         self.assertIsNone(self.offered(*(f"Name{n}" for n in range(names.MOST))))  # full
+        german = ["Neues Mitglied", "Bereits Mitglied", "Gast"]
+        self.assertEqual(self.offered("Neues Mitglied"), ["Tester", *german])
+        self.assertEqual(self.offered("Someone", "Neues Mitglied"), ["Someone", "Tester", *german])
+        self.assertIsNone(self.offered("Tester", "Neues Mitglied"))
         self.assertIsNone(self.offered(""))  # not understood: leave the list alone
 
     def test_saved_list_matches_what_aol_writes_itself(self):
         parts = [data for kind, data in fdo.decode(names.save([])) if kind == names.APPEND]
         self.assertEqual(parts, [b"\3", b"New User  \x005555555555\0", b"Guest     \x007777777777\0",
                                  b"New Local#\x005555555550\0"])
+        parts = [data for kind, data in fdo.decode(names.save([], "Neues Mitglied")) if kind == names.APPEND]
+        self.assertEqual(b"".join(parts), b"\3Neues Mitglied\x00555555\0Bereits Mitglied\x007777\0Gast      \x005555555550\0")
 
     def test_name_answers_nobody_asked_for_change_nothing(self):
         answer = names.ANSWER + b"\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"New User"))
@@ -277,6 +283,7 @@ class LinkTests(unittest.TestCase):
             self.assertIn(b"\x01" + center, b"".join(self.click(form)))
         self.assertIn(b"This part of AOL is not available", self.click("123456")[-1])
         idle = [b"aT" + fdo.stream(fdo.atom(fdo.WAIT_OFF))]
+        self.assertEqual(self.click("2cedb4"), idle)  # the German AOL has opened its mailbox already
         self.assertEqual(self.click("201f63", b""), idle)  # no click, no window
 
     def ask(self, token, atoms):
@@ -289,7 +296,7 @@ class LinkTests(unittest.TestCase):
                 self.assertTrue(link._known(keyword), keyword)
             self.assertTrue(title or keyword)
         without = {title for title, keyword in (*pages.FORMS.values(), *pages.PLACES.values()) if not keyword}
-        self.assertEqual(without, {"Insider Savings", "Quick Checkout"})
+        self.assertEqual(without, {"Insider Savings", "Quick Checkout", "Status", "Fax & Voice", "Member Perks", "Deleted Mail"})
         for name in pages.keywords():  # no button was left out because its page is missing
             line = pages.re.search(r"\{buttons:([^}]*)\}", (pages.FOLDER / f"{name}.txt").read_text(encoding="utf-8"))
             self.assertEqual(len(pages.chosen(line[0])) if line else 0, len(line[1].split(",")) if line else 0, name)
@@ -307,6 +314,16 @@ class LinkTests(unittest.TestCase):
         self.assertIn(b"You have been online for 0 minutes", self.ask(b"f1", clock)[-1])
         self.assertIn(fdo.atom((73, 0), b"\7"), self.click("2cfa2b")[-1])
         self.assertIn(b"does not send you a bill", self.click("2cfa2a")[-1])
+
+    def test_menu_entries_of_the_german_build(self):
+        for form, text in (("2d098f", b"You have been online for 0 minutes"), ("2d0990", b'"Status" is not available yet'), ("2ccad7", b"Parental Controls"), ("2da853", b"Message Boards"), ("2ccb12", b"Type words to look for")):
+            self.assertIn(text, b"".join(self.click(form)))
+        for form, page in (("2ccadd", "calendar"), ("2d1b58", "money"), ("2dabb4", "shopping"), ("2ccae8", "money")):
+            self.assertIn(web.open_browser(web.START + page), self.click(form)[-1])
+        for form, window in (("2d13f1", "buddylist"), ("2dc193", "im"), ("2d12c1", "oldmail"), ("2d12c2", "sentmail")):
+            self.assertIn(OWN_WINDOWS[window], self.click(form)[-1])
+        for address, text in ((b"Wetter", b"start.test/weather"), (b"boerse", b"start.test/money"), ("Börse".encode("cp1252"), b"start.test/money"), (b"Foren", b"Message Boards"), (b"skat", b'"Skat" is not available yet')):
+            self.assertIn(text, b"".join(self.ask(b"ur", fdo.stream(fdo.atom(fdo.ADDRESS, b"aol://1722:" + address)))))
 
     def test_menu_entries_that_send_only_a_number(self):
         link = signed_on()

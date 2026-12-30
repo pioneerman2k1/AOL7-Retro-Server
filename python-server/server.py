@@ -72,6 +72,7 @@ CHAT_LIST = ("chat", "chatrooms", "chatroomlistings", "peopleconnection")  # key
 NOT_FOR_KIDS = (*CHAT_LIST, "chatnow", "boards", "memberdirectory", "slingo", "chatoptions", "internet", "web", *landing.KEYWORDS)  # not offered to them
 OWN_WINDOWS = {  # keyword -> the atom that opens a window of AOL's own, the same in both builds
     **dict.fromkeys(("mail", "email", "readmail", "mailbox"), fdo.atom(mail.OPEN_MAILBOX, b"\x1d")),
+    "oldmail": fdo.atom(mail.OPEN_MAILBOX, b"\x1e"), "sentmail": fdo.atom(mail.OPEN_MAILBOX, b"\x1f"),
     **dict.fromkeys(("buddy", "buddylist", "buddyview"), fdo.atom(fdo.BUDDY_ACTION, b"\7")),
     **dict.fromkeys(("im", "instantmessage"), fdo.atom(fdo.INVOKE_LOCAL, chat.NEW_MESSAGE)),
     **dict.fromkeys(("writemail", "write"), fdo.atom(mail.WRITE_MAIL, b"\0")),
@@ -628,7 +629,7 @@ class Link:
     def _show_form(self, form: str, response_id: bytes, clicked: bool = False) -> bytes:
         self.record({"dir": "note", "type": "form", "payload": form})
         if form in pages.OWN_FORMS:
-            return self._stream(fdo.stream(OWN_WINDOWS[pages.OWN_FORMS[form]], fdo.atom(fdo.WAIT_OFF)))
+            return self._stream(fdo.stream(OWN_WINDOWS.get(pages.OWN_FORMS[form], b""), fdo.atom(fdo.WAIT_OFF)))
         if not response_id and not clicked:
             return self._stream(fdo.stream(fdo.atom(fdo.WAIT_OFF)))
         if self._known(keyword := pages.FORMS.get(form, ("", ""))[1]):
@@ -1042,10 +1043,10 @@ class Link:
                 return self._stream(names.ask(len(self.saved)))
         known, self.saved = self.saved, None
         same = {"".join(n.lower().split()) for n in known}
-        if not name or len(known) >= names.MOST or "".join(self.name.lower().split()) in same:
+        if name not in names.AFTER or len(known) >= names.MOST or "".join(self.name.lower().split()) in same:
             return b""  # unreadable, full, or already there
         self.record({"dir": "note", "type": "name saved", "payload": self.name})
-        return self._stream(names.save([*known, self.name]))
+        return self._stream(names.save([*known, self.name], name))
 
     def _button(self, body: bytes) -> bytes:
         fields = self._fields(body)

@@ -28,7 +28,7 @@ from pathlib import Path
 FILE = Path(__file__).with_name("accounts.json")
 WELCOME = Path(__file__).with_name("welcomemail.txt")  # the first mail of a new member: subject, then text. Empty or gone = none
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9 ]{2,15}")
-RESERVED = {"newuser", "guest", "existingmember", "aol", "cleverkid", "onlinehost"}  # names AOL itself sends, the one that signs return receipts, bot.py, and who speaks for the server in chat rooms
+RESERVED = {"newuser", "guest", "existingmember", "neuesmitglied", "bereitsmitglied", "gast", "aol", "cleverkid", "onlinehost"}  # names AOL itself sends, the one that signs return receipts, bot.py, and who speaks for the server in chat rooms
 OFFICIAL = ("aol", "admin", "onlinehost", "server")  # those who choose their own name cannot start it with these
 LIMITS = ("kids", "teen")
 MIN_PASSWORD, MAX_PASSWORD = 6, 16  # the password box in AOL holds 16

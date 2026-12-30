@@ -20,7 +20,7 @@ from pathlib import Path
 
 TESTED = {  # SHA-1 of the original sec.cct
     "2ed754bbdcc53943703e2ef8ff593b8462074c58": "revision 4114.540, UK",
-    "008bcc53b0cbde7e2027a451ae155b00cc7c86d9": "revision 4114.566, US",
+    "008bcc53b0cbde7e2027a451ae155b00cc7c86d9": "revision 4114.566, US, and version 7.00.000, Germany",
     "7dabfb9862fc329664259a62ba66be083038defe": "revision 4114.68a, Canada",
 }
 # cmp [flag], eax / je / push the arguments / call the handshake code / ret, then how that code begins

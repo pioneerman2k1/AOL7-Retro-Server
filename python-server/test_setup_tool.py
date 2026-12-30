@@ -292,11 +292,11 @@ class SetupToolTests(unittest.TestCase):
     def sounds(self, wav=b"sound"):
         return self.tool.set_sounds(os.fsencode(self.aol), wav, len(wav or b""))
 
-    def install(self, runner, script=None):
+    def install(self, runner, script=None, title="Direct TCP/IP Connection"):
         (self.aol / "csl").mkdir(exist_ok=True)
         source = (TOOL / "dialup.c").read_text()
-        lines = re.search(r"SCRIPT\[\] =(.*?);", source, re.S)[1]
-        self.script = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', lines)).encode().decode("unicode_escape").encode()
+        lines = re.search(r"SCRIPT\[\] =(.*?);", source, re.S)[1].replace("TITLE_LINE", re.search(r"define TITLE_LINE (.*)", source)[1])
+        self.script = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', lines)).encode().decode("unicode_escape").replace("%s", title).encode()
         self.files = [self.aol / "tool" / "csl.cct", self.aol / "csl" / "tcp.csl"]
         self.files[0].write_bytes(runner)
         self.files[1].write_bytes(self.script if script is None else script)
@@ -322,6 +322,22 @@ class SetupToolTests(unittest.TestCase):
                 self.assertEqual(self.contents(), after)
                 self.assertIsNone(self.sounds(None))
                 self.assertEqual(self.contents(), before)
+
+    def test_sounds_in_german(self):
+        self.install(self.script_runner(), title="Direkte TCP/IP Verbindung")
+        before = self.contents()
+        for _ in range(2):  # again changes nothing more
+            self.assertIsNone(self.sounds())
+            self.assertTrue(self.tool.has_sounds(os.fsencode(self.aol)))
+            script = self.files[1].read_bytes()
+            for text in ('TITLE       "Direkte TCP/IP Verbindung"', "Schritt 2: Wähle 555-0100...", "Schritt 3: Verbunden mit"):
+                self.assertIn(text.encode("cp1252"), script)
+            self.assertNotIn(b"%", script)
+            self.assertLess(len(script), 1024 - 200)  # wsprintf's limit, with the longest folder
+        self.assertIsNone(self.sounds(None))
+        self.assertEqual(self.contents(), before)
+        self.install(self.script_runner(), title="Connexion TCP/IP directe")  # not known
+        self.assertIn(b"different", self.sounds())
 
     def test_sounds_are_on_unless_turned_off(self):
         wants = lambda: bool(self.tool.wants_sounds(os.fsencode(self.aol)))

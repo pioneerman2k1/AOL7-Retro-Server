@@ -4,7 +4,7 @@ Setup, pages and encryption are covered in [SETUP.md](SETUP.md).
 Tests: `python -m unittest`
 
 ## State
-Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566 and Canadian rev. 4114.68a) on Windows 98:
+Tested with real AOL 7.0 clients (UK rev. 4114.540, US rev. 4114.566, Canadian rev. 4114.68a and the German one of July 2002) on Windows 98:
 **it signs on, shows a Welcome window, checks passwords, answers keywords and signs off**, over TLS 1.3
 through the relay. Screen names are saved in AOL's own list, and menus and toolbar buttons open a page,
 a web site or a window. Two of them have only a front page (`landing.py`), made from saved pages of 2001;
@@ -16,7 +16,7 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `patch_client.py`: turns off the client's security handshake. Required, see below.
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption on a modern PC.
-- `names.py`: the list of screen names AOL offers at sign-on.
+- `names.py`: the list of screen names AOL offers at sign-on. The entries after the members have other names in the German AOL.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`. `add` also puts `welcomemail.txt` into the new mailbox. `SignUp` lets people do it in AOL (`--no-sign-up` turns it off):
   the form sends its fields with the token of the sign-on form, `zS`; alone, 1 asks for it and 2 leaves it. The server and `accounts.py` take turns with a file `accounts.json.lock`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
@@ -55,6 +55,9 @@ Two framings, chosen by the client after the FLAP hello:
 - US 4114.566 stays with FLAP: each request is one frame on channel 2 holding what a P3
   DATA frame would (token, stream id, atoms). There is no INIT, ACK or CRC, and replies
   go the same way.
+
+The German build has the same `sec.cct` as the US one. Its menus ask for other numbers (`pages.FORMS`) and its favorite
+places for German keywords (`pages.ALIASES`); services that only AOL Germany had are in `pages.MISSING`. The server's own pages stay English.
 
 The Canadian build tested is the edition of a bank, with links to it in the Favourites menu and two buttons. It looks like
 the US build, but nearly every menu entry asks for its own window number (`pages.FORMS`, `PLACES`). To find these for another
@@ -218,6 +221,8 @@ GIF and JPEG. `boards.checked` takes comments and what a camera wrote (Exif) out
 ## Mail
 AOL's mail tool runs the mailbox, Read and Write windows. Requests, with the number of the
 message in 4 bytes:
+- Atom (17,29) opens AOL's mailbox: 1D new, 1E old, 1F sent. The German AOL opens new mail itself and then asks for window
+  `2cedb4` as well. Opening the mailbox a second time leaves its Old and Sent tabs empty, so that request gets no window.
 - `m7`, `m9`, `m8`: the lists New, Old and Sent. `m3`, atom (17,43): open a message.
 - `m2`, (17,43) and (17,44): 2 keep as new, 3 read, 4 delete, 6 delete from Sent. Codes 3, 4
   and 6 come from reading the mail tool, 2 was seen.
@@ -278,7 +283,7 @@ AOL follows a script, `csl\tcp.csl` (plain text), to connect over a network. The
 program can replace it with one that shows the dialing steps (`PICTURE`, `MSG`, `WAIT`)
 before connecting. Scripts cannot play sounds, so it also adds a small section to
 `tool\csl.cct`, which runs them; `setup-tool/dialup.c` explains how. Both files are the
-same in every build seen, apart from dates. `dialsound.py` computes the sound, so there
+same in every build seen, apart from dates and, in the German one, the title in the script (`LANGUAGES`). `dialsound.py` computes the sound, so there
 is no recording to license.
 Tried on 4114.540 (UK), 4114.566 (US) and 4114.68a (Canada) in Windows 98: steps, sound, cancel and undo. The
 US build of December 2001 was only checked file by file.

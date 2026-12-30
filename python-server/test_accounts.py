@@ -100,7 +100,7 @@ class AccountTests(unittest.TestCase):
         post.db.close()
 
     def test_bad_names_and_passwords_are_refused(self):
-        for name in ("ab", "1abc", "New User", "guest", "a" * 17, "a/b/c", "RetroFan"):
+        for name in ("ab", "1abc", "New User", "guest", "Gast", "Neues Mitglied", "a" * 17, "a/b/c", "RetroFan"):
             with self.assertRaises(ValueError, msg=name):
                 self.members.set(name, "long enough", new=True)
         for password in ("short", "x" * 17, " padded pw", "caf\u00e9 noir"):

@@ -9,7 +9,7 @@
 
 /* csl.cct is the same program in every AOL 7.0 seen (4114.540 and 4114.566, and a US build
    of December 2001); only dates and build paths differ. So fixed positions are safe once
-   the code and data are recognized. The section headers make position and address equal. */
+   the code and data are recognized. The German one has the same program and a script with a German title. The section headers make position and address equal. */
 #define CSL_SIZE_MIN 0x8000
 #define CSL_SIZE_MAX 0x9000
 #define CSL_BASE 0x6AD00000
@@ -51,19 +51,25 @@ static const BYTE STOP_CODE[] = {
     0xFF, 0x61, 0xE9, 0xCF, 0x6F, 0xFF, 0xFF,
 };
 
-static const char SCRIPT[] =
+#define TITLE_LINE "TITLE       \"%s\"\r\n"
+/* What differs between the languages of AOL. The German steps are worded as AOL's own. */
+static const struct { const char *title, *dialing, *connected; } LANGUAGES[] = {
+    {"Direct TCP/IP Connection", "Step 2: Dialing 555-0100...", "Connected at 33600 bps"},
+    {"Direkte TCP/IP Verbindung", "Schritt 2: W\xE4hle 555-0100...", "Schritt 3: Verbunden mit 33600 bps..."},
+};
+static const char SCRIPT[] = /* with the title */
     "#\r\n#  TCP.CSL: connect to the service via TCP.\r\n# \r\n\r\n"
-    "TITLE       \"Direct TCP/IP Connection\"\r\nHARDWARE    \"TCPIP\"\r\n\r\n"
+    TITLE_LINE "HARDWARE    \"TCPIP\"\r\n\r\n"
     "   EXTERN FUDGEDNS\r\n   EXTERN CONNECT AmericaOnline.aol.com 5190\r\n   SUCCESS\r\n\r\n\r\n";
 #define DIAL_MARK "# Dial-up sounds, added by aol7patch.\r\n"
 /* WAIT is in seconds; the sound takes 17.5. 8450 and 8455 are AOL's own texts. */
 static const char DIAL_SCRIPT[] =
     DIAL_MARK
-    "TITLE       \"Direct TCP/IP Connection\"\r\nHARDWARE    \"TCPIP\"\r\n\r\n"
+    TITLE_LINE "HARDWARE    \"TCPIP\"\r\n\r\n"
     "   PICTURE 0\r\n   MSG 8450\r\n   WAIT 1\r\n"
-    "   PICTURE 4\r\n   MSG 0 \"Step 2: Dialing 555-0100...\"\r\n"
+    "   PICTURE 4\r\n   MSG 0 \"%s\"\r\n"
     "   TITLE \"%s\\dialup.wav\"\r\n   WAIT 17\r\n"
-    "   PICTURE 6\r\n   MSG 0 \"Connected at 33600 bps\"\r\n   WAIT 2\r\n   MSG 8455\r\n"
+    "   PICTURE 6\r\n   MSG 0 \"%s\"\r\n   WAIT 2\r\n   MSG 8455\r\n"
     "   EXTERN FUDGEDNS\r\n   EXTERN CONNECT AmericaOnline.aol.com 5190\r\n"
     "   PICTURE 7\r\n   SUCCESS\r\n";
 
@@ -151,6 +157,17 @@ static void join(char *path, const char *folder, const char *name) {
     lstrcat(path, name);
 }
 
+/* Which language the script is in, ours or AOL's own; -1 if it is neither. */
+static int language(const BYTE *script, DWORD size, BOOL ours) {
+    char text[sizeof SCRIPT + 64];
+    int i;
+    for (i = 0; i < (int)(sizeof LANGUAGES / sizeof *LANGUAGES); i++) {
+        wsprintf(text, ours ? DIAL_MARK TITLE_LINE : SCRIPT, LANGUAGES[i].title);
+        if ((ours ? size > (DWORD)lstrlen(text) : size == (DWORD)lstrlen(text)) && same(script, text, lstrlen(text))) return i;
+    }
+    return -1;
+}
+
 /* TRUE if AOL in this folder has the sounds. */
 API BOOL has_sounds(const char *folder) {
     char path[MAX_PATH + 32];
@@ -168,11 +185,12 @@ API BOOL has_sounds(const char *folder) {
 /* Adds the sounds, or takes them out if "wav" is NULL. NULL when done, or what went wrong. */
 API const char *set_sounds(const char *folder, const void *wav, DWORD wav_size) {
     static const char CLOSED[] = "AOL's files cannot be changed. Close AOL and try again.";
-    char tool[MAX_PATH + 32], script[MAX_PATH + 32], sound[MAX_PATH + 32], text[sizeof DIAL_SCRIPT + MAX_PATH];
+    char tool[MAX_PATH + 32], script[MAX_PATH + 32], sound[MAX_PATH + 32], text[sizeof DIAL_SCRIPT + MAX_PATH + 128];
     const char *problem = NULL;
     BYTE *code = NULL, *old = NULL;
     DWORD code_size, old_size, original;
-    BOOL ours, plain;
+    BOOL ours;
+    int lang;
     if (!*folder || lstrlen(folder) > 200) return "The name of AOL's folder is too long.";
     join(tool, folder, "\\tool\\csl.cct");
     join(script, folder, "\\csl\\tcp.csl");
@@ -182,18 +200,19 @@ API const char *set_sounds(const char *folder, const void *wav, DWORD wav_size) 
         goto end;
     }
     ours = same(old, DIAL_MARK, sizeof DIAL_MARK - 1);
-    plain = old_size == sizeof SCRIPT - 1 && same(old, SCRIPT, old_size);
+    lang = language(old, old_size, ours);
     original = csl_restore(code, code_size);
     if (!wav) {
-        if (ours && !replace(script, SCRIPT, sizeof SCRIPT - 1)) problem = CLOSED;
+        wsprintf(text, SCRIPT, LANGUAGES[lang < 0 ? 0 : lang].title);
+        if (ours && !replace(script, text, lstrlen(text))) problem = CLOSED;
         else if (original != code_size && !replace(tool, code, original)) problem = CLOSED;
         else if (ours) DeleteFile(sound);
     } else if (folder[1] != ':') {
         problem = "AOL's folder must be on a drive, such as C:.";
-    } else if (!csl_original(code, original) || !(ours || plain)) {
+    } else if (!csl_original(code, original) || lang < 0) {
         problem = "This AOL's connection files are different from the known ones.";
     } else {
-        wsprintf(text, DIAL_SCRIPT, folder);
+        wsprintf(text, DIAL_SCRIPT, LANGUAGES[lang].title, LANGUAGES[lang].dialing, folder, LANGUAGES[lang].connected);
         code_size = csl_add(code, original);
         if (!replace(sound, wav, wav_size)) problem = "The sound cannot be written. Is the disk full?";
         else if (!replace(tool, code, code_size)) problem = CLOSED;
