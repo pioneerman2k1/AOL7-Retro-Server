@@ -26,8 +26,10 @@ import ads
 import fdo
 import names
 import landing
+import language
 import sites
 import tunnel
+from language import told, tr
 
 OFF, LIVE = "off", "live"         # or a year: pages as the Internet Archive saved them then
 DEFAULT = "2001"                  # when the server is started without --web
@@ -40,7 +42,8 @@ CALENDAR = ".aolcalendar.aol.com"
 TO_CALENDAR = f'(CXPipe.currentQuery=null,window.location.href="{START}calendar",null)'
 OPEN = (48, 15)                   # opens AOL's browser at an address
 QUOTES = "http://finance.yahoo.com/q?d=t&s="
-QUOTE_FORM = '<form action="money"><b>Stock symbol:</b> <input name="s" size="8"> <input type="submit" value="Get Quote"></form>'
+def quote_form() -> str:
+    return f'<form action="money"><b>{tr("Stock symbol:")}</b> <input name="s" size="8"> <input type="submit" value="{tr("Get Quote")}"></form>'
 SETTINGS = [bytes.fromhex(n) for n in ("14000080", "14000081", "14000058")]  # AOL's records for the proxy
 PORTS = (80, 8080)
 CONNECT_WAIT, READ_WAIT, TOTAL_WAIT = 8, 20, 60  # seconds
@@ -335,7 +338,7 @@ class Web:
             return reply(302, "Found", {"location": QUOTES + quote(symbol)}, b"")
         elif name in found.names:
             channel, talk = found.names[name], member.boards.all() if member and member.boards and not member.kids else []
-            page = sites.channel_page(channel, START, note, sites.board_link(channel, talk) + (QUOTE_FORM if name == "money" and self.mode != OFF else ""))
+            page = sites.channel_page(channel, START, note, sites.board_link(channel, talk) + (quote_form() if name == "money" and self.mode != OFF else ""))
         elif name == "keywords":
             page = sites.keywords_page(START, note)
         else:
@@ -629,17 +632,17 @@ def reply(status: int, reason: str, headers: dict, data: bytes) -> bytes:
 
 def error_page(text: str) -> bytes:
     # an error status, so a missing script is not run; long, because Internet Explorer hides short error pages
-    page = f"<html><head><title>Page Not Available</title></head><body><h2>Page Not Available</h2><p>{html.escape(text)}</p></body></html>" + " " * 1024
+    page = f"<html><head><title>{tr('Page Not Available')}</title></head><body><h2>{tr('Page Not Available')}</h2><p>{html.escape(told(text))}</p></body></html>" + " " * 1024
     return reply(404, "Not Found", {"content-type": "text/html", "cache-control": "no-cache", "expires": "0"},
                  page.encode("ascii", "xmlcharrefreplace"))
 
 
 def about(mode: str) -> str:
     if mode == OFF:
-        return "Web sites are turned off on this server, so these links do not open yet."
+        return tr("Web sites are turned off on this server, so these links do not open yet.")
     if mode == LIVE:
-        return "These links open today's web. Some addresses have new owners since 2001, and many pages are too modern for this browser."
-    return f"These sites open as the Internet Archive saved them around {mode}. Some pages and pictures are missing."
+        return tr("These links open today's web. Some addresses have new owners since 2001, and many pages are too modern for this browser.")
+    return tr("These sites open as the Internet Archive saved them around {year}. Some pages and pictures are missing.", year=mode)
 
 
 PRIVACY = "Whoever runs this server can see which pages you open."
@@ -648,10 +651,10 @@ PRIVACY = "Whoever runs this server can see which pages you open."
 def start_page(mode: str) -> bytes:
     links = (("frogfind.com", "search, made for old browsers"), ("68k.news", "news, made for old browsers")) if mode == LIVE else (
         ("www.aol.com", ""), ("www.yahoo.com", ""), ("www.google.com", ""))
-    told = about(mode) if mode == OFF else f"{about(mode)} {PRIVACY}"
-    items = "" if mode == OFF else "<ul>" + "".join(f"<li>{sites.link(f'http://{site}/', site)} {what}</li>" for site, what in links) + "</ul>"
-    channels = " | ".join(sites.link(START + c.key, c.title) for c in sites.directory.load().channels)
-    return sites.page("The Web", f"<p>Type an address at the top of the AOL window, or choose a channel.</p><p>{channels}</p>"
+    told = about(mode) if mode == OFF else f"{about(mode)} {tr(PRIVACY)}"
+    items = "" if mode == OFF else "<ul>" + "".join(f"<li>{sites.link(f'http://{site}/', site)} {tr(what)}</li>" for site, what in links) + "</ul>"
+    channels = " | ".join(sites.link(START + c.key, tr(c.title)) for c in sites.directory.load().channels)
+    return sites.page(tr("The Web"), f"<p>{tr('Type an address at the top of the AOL window, or choose a channel.')}</p><p>{channels}</p>"
                                  f"<p>{html.escape(told)}</p>{items}")
 
 
@@ -676,10 +679,11 @@ class Visit:
 
     def _work(self):
         if self.send:
-            try:
-                answer = self.web.answer(self.request, self.member)
-            except Exception:  # whatever a web site sends, the browser gets an answer
-                answer = error_page("This page could not be read.")
+            with language.speaking(getattr(self.member, "language", language.ENGLISH)):
+                try:
+                    answer = self.web.answer(self.request, self.member)
+                except Exception:  # whatever a web site sends, the browser gets an answer
+                    answer = error_page("This page could not be read.")
             if send := self.send:
                 send(answer)
                 send(None)

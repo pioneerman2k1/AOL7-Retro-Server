@@ -2,9 +2,13 @@
 
     python pictures/draw.py        needs Pillow; the server itself does not
 
+It draws everything twice. Pictures with words on them come out different the second time, with those of GERMAN, and are
+kept in pictures/de.
+
 Everything is drawn four times as large and then made smaller, for smooth edges. AOL keeps a picture under a number made
 from its contents (see welcome.py), so a changed picture is fetched again.
 """
+import io
 import math
 import sys
 from pathlib import Path
@@ -17,6 +21,36 @@ from services import PARTS  # noqa: E402: where the parts of the larger windows 
 
 PANEL, PALE, YELLOW, WHITE, DARK = "#006699", "#cfe4f7", "#ffd23c", "#ffffff", "#12305c"
 CREAM = "#fffbf0"
+PLAIN = str.maketrans("äöüÄÖÜ", "aouAOU")
+OUT = {"folder": HERE, "words": {}}  # where pictures go, and what to write in place of the English words
+# words: in German, or (in German, size), where the usual size would not fit. The font has no sharp s, so use words without
+GERMAN = {
+    "You're online": "Sie sind online", "Mail Center": "Postamt", "You've Got Mail": "Sie haben Post", "Message Boards": "Foren", "My Calendar": "Mein Kalender",
+    "People & Chat": "Leute & Chat", "Kids Only": "Für Kinder", "Help": "Hilfe", "HELP": ("HILFE", 10.5), "Welcome to AOL": "Willkommen bei AOL",
+    "ON THIS": "AUF DIESEM", "Newsletters": "Newsletter", "AOL Keyword: Newsletter": "AOL-Stichwort: Newsletter",
+    "SEND A PAGE": "PAGER-NACHRICHT", "Paging companies": "Pager-Anbieter",
+    # Parental Controls
+    "Parental Controls": "Kindersicherung", "FOR YOUR FAMILY": "FÜR IHRE FAMILIE",
+    "Create Screen Names": ("AOL-Namen anlegen", 13), "Give each family member a": "Jedem in der Familie", "screen name with its own": "einen eigenen Namen", "password.": "mit Passwort.",
+    "Set Parental Controls": ("Sicherung einstellen", 13), "See what the limits for": "Die Grenzen für Kids", "Kids and Teen are, and": "und Teen, und wer sie", "who can set them.": "einstellen kann.",
+    "Getting Started &": "Erste Schritte und", "Common Questions": "häufige Fragen", "Recommend or": "Web-Seiten empfehlen", "Report Web Sites": "oder melden",
+    "Explore AOL": "Mehr zur Sicherheit", "Neighborhood Watch": "bei AOL",
+    # Sign On A Friend
+    "Send a friend AOL today!": "Schicken Sie Freunden AOL!", "Sign on a friend to AOL, and you can": ("Bringen Sie Freunde zu AOL, und", 14), "MAKE AN EASY": ("BEKOMMEN SIE", 25),
+    "Send free AOL": "Schicken Sie", "software to a": "Freunden heute", "friend today...": "AOL kostenlos...", "...and you": "...und Sie", "can get $50!": "bekommen $50!",
+    "Full Offer Details": "Alle Einzelheiten", "Order Status": ("Stand der Bestellung", 11), "To:": "An:", "MY FRIEND": "MEINE FREUNDE", "123 Main Street": "Hauptweg 1", "Anytown, USA": "Irgendwo",
+    "CLICK HERE TO": "HIER KLICKEN UND", "REFER YOUR FRIEND!": "FREUNDE WERBEN!",
+    # Mail Center
+    "Read Mail": "eMail lesen", "Write Mail": ("eMail schreiben", 11.5), "Address Book": "Adressbuch", "Send A Greeting": ("Karte schicken", 11.5), "E-Mail Invitation": ("Einladung per eMail", 11.5),
+    "Newsletter": "Newsletter", "Member Directory": ("Mitgliederverzeichnis", 10.5), "Add Fun to E-Mail": "Mehr Freude mit eMail", "Learn smileys and shorthand": ("Smileys und Kürzel lernen", 12), "Greetings!": "Alles Gute!",
+    # Chat Room Listings and the chat room
+    "Created by People Connection": "Räume des Servers", "Created by AOL Members": "Räume von Mitgliedern", "Chat Room Listings": "Chat-Räume", "Main": ("Räume", 11.5), "Search": ("Suchen", 11.5),
+    "Double-click to": "Doppelklick wählt", "choose a category:": "eine Kategorie:", "Double-click to enter a room:": "Doppelklick öffnet einen Raum:",
+    "Category": "Kategorie", "People": "Leute", "Rooms": "Räume", "Go Chat": ("Hingehen", 11.5), "Who's Chatting": "Wer chattet?", "More": "Mehr",
+    "Start Your Own Chat": "Eigenen Chat eröffnen", "Enter or Start Private Chat": "Privater Chat",
+    "Chat Options": ("Chat-Optionen", 10.5), "Send": ("Senden", 11), "People Here": "Anwesend", "Ignore": ("Ignorieren", 10), "Eject": ("Entfernen", 10), "Member": "",
+    # Radio@AOL
+    "stop": "Stopp", "play": "Start", "volume": "Lautstärke", "More than 75 stations": "Mehr als 75 Sender", "October 2001": "Oktober 2001"}
 
 
 class Picture:
@@ -31,11 +65,38 @@ class Picture:
         getattr(self.draw, kind)(points, **more)
 
     def text(self, x, y, words, size, color, anchor="mm", bold=0.0):
-        self.draw.text((x * BIG, y * BIG), words, color, ImageFont.load_default(size * BIG), anchor, stroke_width=int(bold * BIG), stroke_fill=color)
+        words, size = said(words, size)
+        font, plain = ImageFont.load_default(size * BIG), words.translate(PLAIN)
+        self.draw.text((x * BIG, y * BIG), plain, color, font, anchor, stroke_width=int(bold * BIG), stroke_fill=color)
+        left = x * BIG - font.getlength(plain) * {"l": 0, "m": .5, "r": 1}[anchor[0]]
+        up, down = font.getmetrics()
+        for i, letter in enumerate(words):
+            if letter != plain[i]:  # the font has no umlauts: put the dots on
+                box = font.getbbox(plain[i], anchor="ls")
+                middle, dot = left + font.getlength(plain[:i]) + (box[0] + box[2]) / 2, size * BIG * .065 + bold * BIG * .4
+                top = y * BIG + (up - down) / 2 + box[1] - dot * 1.9
+                for side in (-1, 1):
+                    at = middle + side * size * BIG * .13
+                    self.draw.ellipse((at - dot, top - dot, at + dot, top + dot), color)
 
     def save(self, name):
         small = self.image.resize(self.size, Image.LANCZOS)
-        small.quantize(64, dither=Image.Dither.NONE).save(HERE / f"{name}.gif", optimize=True)
+        keep(small, name)
+
+
+def said(words, size):
+    """What to write in place of these words, and in which size."""
+    found = OUT["words"].get(words, words)
+    return found if isinstance(found, tuple) else (found, size)
+
+
+def keep(image, name):
+    """Save it, unless it is the same as the English one."""
+    data = io.BytesIO()
+    image.quantize(64, dither=Image.Dither.NONE).save(data, "GIF", optimize=True)
+    usual = HERE / f"{name}.gif"
+    if OUT["folder"] == HERE or data.getvalue() != usual.read_bytes():
+        (OUT["folder"] / f"{name}.gif").write_bytes(data.getvalue())
 
 
 def cut(p, window, *only):
@@ -45,7 +106,7 @@ def cut(p, window, *only):
         whole = whole.quantize(200, dither=Image.Dither.NONE).convert("RGB")
     for part, (x, y, width, height, *_) in PARTS[window].items():
         if not only or part in only:
-            whole.crop((x, y, x + width, y + height)).quantize(64, dither=Image.Dither.NONE).save(HERE / f"{window}_{part}.gif", optimize=True)
+            keep(whole.crop((x, y, x + width, y + height)), f"{window}_{part}")
 
 
 def globe(p, x, y, r, sea="#3f8fd0", lines=WHITE):
@@ -271,7 +332,7 @@ def parental():
     p.shape("rectangle", 0, 44, 90, 60, fill=WHITE)
     p.shape("line", 13, 44, 57, 44, fill="#000000", width=1.6)
     p.text(66, 36, "Parental Controls", 23, "#003366", "lm", bold=.7)
-    for i, letter in enumerate("FOR YOUR FAMILY"):
+    for i, letter in enumerate(said("FOR YOUR FAMILY", 0)[0]):
         p.text(18 + i * 19, 59, letter, 9, "#003366", bold=.3)
     p.shape("rounded_rectangle", 486, 4, 528, 22, radius=2, fill="#0080b8", outline="#7fd4f0", width=1)
     p.text(507, 13, "HELP", 11.5, WHITE, bold=.3)
@@ -315,7 +376,8 @@ def friend():
     p.shape("rounded_rectangle", 12, 234, 32, 254, radius=7, fill="#f0c49a", outline="#7a4f2f", width=1)
     for y, words in ((280, "Full Offer Details"), (300, "Order Status")):
         p.text(56, y, words, 11.5, WHITE)
-        half = p.draw.textlength(words, ImageFont.load_default(11.5 * BIG)) / BIG / 2
+        shown, size = said(words, 11.5)
+        half = p.draw.textlength(shown, ImageFont.load_default(size * BIG)) / BIG / 2
         p.shape("line", 56 - half, y + 6, 56 + half, y + 6, fill=WHITE, width=1)
     p.shape("arc", 442, 68, 506, 128, start=-10, end=95, fill="#ee0000", width=15)
     p.shape("polygon", 432, 118, 474, 98, 474, 141, fill="#ee0000", outline="#880000", width=1)
@@ -524,7 +586,7 @@ def radio():
     cut(p, "radio")
 
 
-if __name__ == "__main__":
+def everything():
     emblem()
     for name, words, icon in (("mail", "Mail Center", mail), ("mailnew", "You've Got Mail", lambda p: mail(p, True)),
                               ("boards", "Message Boards", boards), ("calendar", "My Calendar", calendar), ("chat", "People & Chat", chat),
@@ -544,3 +606,10 @@ if __name__ == "__main__":
     chatlist()
     chatroom()
     radio()
+
+
+if __name__ == "__main__":
+    everything()
+    OUT.update(folder=HERE / "de", words=GERMAN)
+    OUT["folder"].mkdir(exist_ok=True)
+    everything()

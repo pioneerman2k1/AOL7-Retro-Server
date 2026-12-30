@@ -1,0 +1,16 @@
+Über diesen Server
+Das ist AOL 7.0, das Programm, das America Online am 16. Oktober 2001 in den USA und im Jahr darauf auf Deutsch herausbrachte. Es ist das Original, unverändert bis auf die Adresse, mit der es sich verbindet, und die Sicherheitsprüfung, die nur die Computer von AOL beantworten konnten.
+
+Die Computer von America Online antworten nicht mehr. Dieser Server tut es, mit einem freien Programm von Freiwilligen. Sie haben herausgefunden, wie AOL 7.0 spricht, indem sie beobachteten, was es sendet.
+
+*Was funktioniert*
+eMail, Telegramme, die Buddy-Liste, Chat-Räume, Foren, ein Kalender und das Web von 2001, wie das Internet Archive es gespeichert hat.
+
+*Wer was sehen kann*
+eMails, Telegramme und private Chat-Räume können verschlüsselt werden, sodass auch der Betreiber dieses Servers sie nicht lesen kann: [so funktioniert es|privatemail]. Räume, die jeder betreten kann, Foren, Profile und das Web sind nicht verschlüsselt.
+
+*Wer es gemacht hat*
+Das Projekt begann mit AOL7-Retro-Server von pioneerman2k1. Unter diesem Namen steht der Code auf github.com.
+
+Es gehört nicht zu AOL und wird nicht von AOL unterstützt.
+{buttons: ownserver, conditions, help}

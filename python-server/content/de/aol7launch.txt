@@ -1,0 +1,17 @@
+AOL 7.0 ist da
+*16. Oktober 2001*
+
+America Online hat heute AOL 7.0 vorgestellt. Für Mitglieder in den USA und Puerto Rico ist es ein kostenloses Update. Versionen für andere Länder sollen folgen.
+
+Neu ist nach Angaben der Firma:
+  • ein neues Aussehen, mit Nachrichten und Diensten aus der eigenen Umgebung im ganzen Programm
+  • [Radio@AOL|radioaol], das erste in den Dienst eingebaute Radio
+  • AOL Box Office, für Eintrittskarten zu Veranstaltungen aller Art
+  • Verbesserungen bei eMail, Telegrammen, Buddy-Liste, Kalender und Medienplayer
+  • "You've Got Pictures" übernimmt Bilder direkt von Kamera oder Scanner und speichert sie ohne Begrenzung
+  • ein Hilfe-Knopf in der Symbolleiste
+
+Genau dieses Programm benutzen Sie gerade, in der deutschen Fassung.
+
+[Die Mitteilung von AOL lesen (englisch)|http://media.aoltimewarner.com/media/press_view.cfm?release_num=55252239]
+{buttons: news, aollive, help}

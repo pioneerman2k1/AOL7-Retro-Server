@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import fdo
+import language
 
 PICTURES = Path(__file__).with_name("pictures")
 GIF = 5
@@ -21,14 +22,15 @@ def _packed(gif: bytes) -> bytes:
 
 @lru_cache
 def pictures() -> dict:
-    """{name: (number, data)}. The number is made from the data, because AOL keeps every picture it has seen."""
-    packed = {path.stem: _packed(path.read_bytes()) for path in sorted(PICTURES.glob("*.gif"))}
+    """{name, or language/name: (number, data)}. The number is made from the data, because AOL keeps every picture it has seen."""
+    packed = {path.relative_to(PICTURES).with_suffix("").as_posix(): _packed(path.read_bytes()) for path in sorted(PICTURES.rglob("*.gif"))}
     return {name: (b"\1" + (0x700000 | zlib.crc32(data) & 0xFFFFF).to_bytes(3, "big"), data) for name, data in packed.items()}
 
 
 def picture(name: str) -> bytes:
     """Its number. A file that is missing gets one the server has nothing for, and AOL leaves that place empty."""
-    return pictures().get(name, (b"\1\x70\0\0", b""))[0]
+    found = pictures()
+    return found.get(f"{language.now()}/{name}", found.get(name, (b"\1\x70\0\0", b"")))[0]
 
 
 def answer(number: bytes) -> list:

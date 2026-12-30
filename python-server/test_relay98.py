@@ -23,6 +23,7 @@ import chat
 import fdo
 import files
 import mail
+import names
 import oscar
 import p3
 import sealed
@@ -199,6 +200,7 @@ class Aol:
         self.s = socket.create_connection(("127.0.0.1", port), 5)
         self.s.settimeout(20)
         self.say(b"Dd", *(fdo.atom(fdo.DE_DATA, v) for v in (name.encode(), b"secret1")))
+        self.say(names.ANSWER, fdo.atom(fdo.DE_DATA, b"New User"))  # AOL's list is empty
         heard = []
         while not any(data.startswith(b"\1Welcome") for _, data in heard):
             heard = self.hear()

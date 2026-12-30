@@ -4,8 +4,10 @@ import html
 from collections import namedtuple
 
 import fdo
+import language
 import layout
 import windows
+from language import tr
 
 WHITE, SKY, ICE, GREEN, RADIO, PANEL = "ffffff", "99ccff", "ccffff", "66cccc", "336699", "ccffff"  # screens with 256 colors have these
 NO_PAGING = "pagingcompany"  # leads to "not available yet"
@@ -56,7 +58,7 @@ def shown(window: str, part: str, first: bool = False, action: bytes = b"") -> l
     x, y, width, height, *leads = PARTS[window][part]
     if not leads and not action:
         return layout.shown(f"{window}_{part}", x, y, width, height, first)
-    made = layout.picture_button(f"{window}_{part}", leads[1] if leads else "", leads[0] if leads else "", x, y, width, height, WHITE)
+    made = layout.picture_button(f"{window}_{part}", tr(leads[1]) if leads else "", leads[0] if leads else "", x, y, width, height, WHITE)
     return [*made[:-1], fdo.atom(windows.SELECT_ACTION, action)] if action else made
 
 
@@ -75,8 +77,8 @@ def _links(works):
 
 
 def newsletters(response_id: bytes = b"", about: About = About()) -> bytes:
-    none = "<B>Sorry, there are currently no newsletters available</B>"
-    return _done([*layout.window("newsletters", "Newsletters", 550, 326, WHITE), *layout.shown("newsletters", 0, 0, 550, 68, first=True),
+    none = f"<B>{tr('Sorry, there are currently no newsletters available')}</B>"
+    return _done([*layout.window("newsletters", tr("Newsletters"), 550, 326, WHITE), *layout.shown("newsletters", 0, 0, 550, 68, first=True),
                   *layout.text(none, 18, 88, 250, 40), *layout.text(none, 311, 74, 200, 40),
                   *layout.shown("newsletterfoot", 0, 272, 550, 54)], response_id)
 
@@ -90,54 +92,55 @@ def _open(keyword: str) -> bytes:
 
 
 def send_page(response_id: bytes = b"", about: About = About()) -> bytes:
-    return _done([*layout.window("sendpage", "Send Page", 280, 250, WHITE), *layout.shown("sendpage", 0, 0, 280, 46, first=True), *layout.shown("sendpageside", 0, 46, 24, 62), *layout.shown("sendpagelow", 0, 108, 280, 38),
-                  *layout.text("Do you want to page someone? Choose the paging company below to send a text message online.", 26, 48, 240, 56),
+    return _done([*layout.window("sendpage", tr("Send Page"), 280, 250, WHITE), *layout.shown("sendpage", 0, 0, 280, 46, first=True), *layout.shown("sendpageside", 0, 46, 24, 62), *layout.shown("sendpagelow", 0, 108, 280, 38),
+                  *layout.text(tr("Do you want to page someone? Choose the paging company below to send a text message online."), 26, 48, 240, 56),
                   *_list([(name, _open(NO_PAGING)) for name in COMPANIES], 28, 151, 225, 66),
-                  *layout.text("<B>Keyword: Send Page</B>", 130, 226, 148, 18)], response_id)
+                  *layout.text(f"<B>{tr('Keyword: Send Page')}</B>", 130, 226, 148, 18)], response_id)
 
 
 def parental_controls(response_id: bytes = b"", about: About = About()) -> bytes:
-    words = ("For a family that shares AOL:<BR><BR>&#149; <B>Create Screen Names</B>: a name for each child.<BR>"
-             "&#149; <B>Set Parental Controls</B>: the limits for Kids and Teen, which the owner of this server sets.")
-    now = f"This screen name is set to <B>{about.limit.capitalize()}</B>." if about.limit else "This screen name has no limits."
-    return _done([*layout.window("parentalcontrols", "AOL Parental Controls", 550, 321, WHITE), *_all("parental"),
+    words = (f"{tr('For a family that shares AOL:')}<BR><BR>&#149; <B>{tr('Create Screen Names')}</B>: {tr('a name for each child.')}<BR>"
+             f"&#149; <B>{tr('Set Parental Controls')}</B>: {tr('the limits for Kids and Teen, which the owner of this server sets.')}")
+    now = tr("This screen name is set to {limit}.", limit=f"<B>{about.limit.capitalize()}</B>") if about.limit else tr("This screen name has no limits.")
+    return _done([*layout.window("parentalcontrols", tr("AOL Parental Controls"), 550, 321, WHITE), *_all("parental"),
                   *layout.text(words, 14, 72, 284, 98), *layout.box(SKY, now, 328, 100, 222, 78, size=9)], response_id)
 
 
 def sign_on_a_friend(response_id: bytes = b"", about: About = About()) -> bytes:
-    words = ('<FONT COLOR="#0000cc">That was AOL\'s offer, with a kit in the mail. This server pays nothing, but your friend can join you here '
-             'for </FONT><FONT COLOR="#cc0000">free</FONT><FONT COLOR="#0000cc">. The button below tells what they need.</FONT>')
-    return _done([*layout.window("signonafriend", "Sign On A Friend!", 550, 320, WHITE), *_all("friend"), *layout.text(words, 145, 88, 280, 62, size=9),
-                  *layout.text(f"<B>From: {html.escape(about.name, quote=False)}</B>", 149, 159, 228, 18),
-                  *layout.text('<FONT COLOR="#0000cc">Keyword: Friend</FONT>', 450, 302, 98, 17)], response_id)
+    words = '<FONT COLOR="#0000cc">' + tr("That was AOL's offer, with a kit in the mail. This server pays nothing, but your friend can join you here for {free}. The button below tells what they need.",
+                                           free=f'</FONT><FONT COLOR="#cc0000">{tr("free")}</FONT><FONT COLOR="#0000cc">') + "</FONT>"
+    return _done([*layout.window("signonafriend", tr("Sign On A Friend!"), 550, 320, WHITE), *_all("friend"), *layout.text(words, 145, 88, 280, 62, size=9),
+                  *layout.text(f"<B>{tr('From: {name}', name=html.escape(about.name, quote=False))}</B>", 149, 159, 228, 18),
+                  *layout.text(f'<FONT COLOR="#0000cc">{tr("Keyword: Friend")}</FONT>', *((428, 302, 120, 17) if language.now() else (450, 302, 98, 17)))], response_id)
 
 
 def mail_center(response_id: bytes = b"", about: About = About()) -> bytes:
-    link, center = _links(about.works), "Mail Centre" if about.canada else "Mail Center"
+    link, center = _links(about.works), "Mail Centre" if about.canada else tr("Mail Center")
     head = lambda words, color="#996600": f'<FONT COLOR="{color}"><B>{words}</B></FONT><BR>'
-    sides = (head("Get a Newsletter") + "&#149; " + link("newsletters", "AOL newsletters") + "<BR><BR>" + head("Find a Friend Online") + "&#149; " + link("whitepages", "Use the white pages")
-             + "<BR><BR>" + head("Manage Your Mail") + "&#149; " + link("mailcontrols", "Mail Controls") + "<BR>&#149; " + link("preferences", "Preferences")
-             + "<BR><BR>" + head("Connect with Others", "#000000") + "&#149; Find " + link("memberdirectory", "AOL members") + "<BR>&#149; Send an " + link("im", "instant message"))
-    tips = ("<FONT PTSIZE=14>AOL Mail Tips</FONT><BR><BR>&#149; " + link("help", "Help") + " has the basics<BR>&#149; Unsend works until a member opens your mail<BR>"
-            "&#149; Never write your password in a mail<BR>&#149; Know your " + link("lolonline", "smileys"))
-    private = "<B>Your Mail Stays Private</B><BR>Members who start AOL with Start AOL send locked mail. " + link("privatemail", "Find out more") + "."
-    card = "Send someone you like an " + link("greetings", "online card") + "."
-    box = "<B>Your Mailbox</B><BR><BR>" + (f"{link('mail', 'You have new mail')}." if about.mail else "You have no new mail.")
+    sides = (head(tr("Get a Newsletter")) + "&#149; " + link("newsletters", tr("AOL newsletters")) + "<BR><BR>" + head(tr("Find a Friend Online")) + "&#149; " + link("whitepages", tr("Use the white pages"))
+             + "<BR><BR>" + head(tr("Manage Your Mail")) + "&#149; " + link("mailcontrols", tr("Mail Controls")) + "<BR>&#149; " + link("preferences", tr("Preferences"))
+             + "<BR><BR>" + head(tr("Connect with Others"), "#000000") + "&#149; " + tr("Find {members}", members=link("memberdirectory", tr("AOL members")))
+             + "<BR>&#149; " + tr("Send an {im}", im=link("im", tr("instant message"))))
+    tips = (f"<FONT PTSIZE=14>{tr('AOL Mail Tips')}</FONT><BR><BR>&#149; " + tr("{help} has the basics", help=link("help", tr("Help"))) + f"<BR>&#149; {tr('Unsend works until a member opens your mail')}<BR>"
+            f"&#149; {tr('Never write your password in a mail')}<BR>&#149; " + tr("Know your {smileys}", smileys=link("lolonline", tr("smileys"))))
+    private = f"<B>{tr('Your Mail Stays Private')}</B><BR>{tr('Members who start AOL with Start AOL send locked mail.')} " + link("privatemail", tr("Find out more")) + "."
+    card = tr("Send someone you like an {card}.", card=link("greetings", tr("online card")))
+    box = f"<B>{tr('Your Mailbox')}</B><BR><BR>" + (f"{link('mail', tr('You have new mail'))}." if about.mail else tr("You have no new mail."))
     return _done([*layout.window("mailcenter", f"AOL {center}", 606, 420, WHITE), *_all("mailcenter", "head" if about.canada else "headca"),
                   *layout.text(sides, 130, 86, 144, 230), *layout.box(ICE, tips, 396, 0, 210, 170), *layout.box(ICE, private, 288, 170, 236, 76),
                   *layout.box(ICE, card, 288, 342, 110, 78), *layout.box(ICE, box, 398, 246, 208, 150, size=9),
-                  *layout.box(ICE, f"AOL Keyword: {center}", 398, 396, 208, 24)], response_id)
+                  *layout.box(ICE, tr("AOL Keyword: {keyword}", keyword=center), 398, 396, 208, 24)], response_id)
 
 
 def radio(response_id: bytes = b"", about: About = About()) -> bytes:
     link = _links(about.works)
-    more = [("radioaol", "About Radio@AOL"), *([("music", "Music")] if about.works("music") else [])]
+    more = [("radioaol", tr("About Radio@AOL")), *([("music", tr("Music"))] if about.works("music") else [])]
     return _done([*layout.window("radio", "Radio@AOL", 550, 322, RADIO), *_all("radio"),
                   *_list([(name, _open("radiosites")) for name in STATIONS], 6, 42, 166, 192),
-                  *layout.box(WHITE, "<B>Radio@AOL is off the air</B><BR>AOL no longer sends its stations, so there is nothing to play.", 178, 42, 252, 72),
-                  *layout.box(WHITE, "Double-click a kind of music to see web sites about music and radio, as they were in 2001.<BR><BR>These are some of the kinds of stations AOL had in October 2001.", 178, 118, 252, 116),
+                  *layout.box(WHITE, f"<B>{tr('Radio@AOL is off the air')}</B><BR>{tr('AOL no longer sends its stations, so there is nothing to play.')}", 178, 42, 252, 72),
+                  *layout.box(WHITE, tr("Double-click a kind of music to see web sites about music and radio, as they were in 2001.") + "<BR><BR>" + tr("These are some of the kinds of stations AOL had in October 2001."), 178, 118, 252, 116),
                   *layout.box(GREEN, "<BR>".join(link(k, words) for k, words in more), 436, 140, 110, 94),
-                  *layout.box(GREEN, link("radiosites", "Music web sites") + "<BR><BR>" + link("aollive", "AOL Live"), 178, 240, 122, 82)], response_id)
+                  *layout.box(GREEN, link("radiosites", tr("Music web sites")) + "<BR><BR>" + link("aollive", "AOL Live"), 178, 240, 122, 82)], response_id)
 
 
 WINDOWS = {"newsletters": newsletters, "sendpage": send_page, "parentalcontrols": parental_controls, "signonafriend": sign_on_a_friend, "mailcenter": mail_center, "radio": radio}

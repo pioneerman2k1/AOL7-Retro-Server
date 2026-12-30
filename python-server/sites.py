@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from language import tr
+
 FILE = Path(__file__).with_name("keywords.txt")
 FOR_KIDS = ("kids", "learning")  # channels that members with the limit "kids" can open
 
@@ -93,20 +95,20 @@ def link(address: str, text: str) -> str:
 def board_link(channel: Channel, boards: list) -> str:
     """A link to the message board about the same thing as a channel. ``boards`` have a key and a title."""
     found = directory.load().names
-    return "".join(f'<p><b>{link(f"aol://1722:{board.key}board", f"Talk about it on the {board.title} board")}</b></p>'
+    return "".join(f'<p><b>{link(f"aol://1722:{board.key}board", tr("Talk about it on the {board} board", board=board.title))}</b></p>'
                    for board in boards if found.get(board.key) is channel)
 
 
 def channel_page(channel: Channel, start: str, note: str, extra: str = "") -> bytes:
     cells = [f'<td width="33%" valign="top"><font face="Arial" size="2"><b>{link(s.address, s.title)}</b><br>'
-             f'<font size="1" color="#666666">Keyword: {html.escape(s.keywords[0])}</font></font></td>' for s in channel.sites]
+             f'<font size="1" color="#666666">{tr("Keyword: {keyword}", keyword=html.escape(s.keywords[0]))}</font></font></td>' for s in channel.sites]
     rows = "".join("<tr>" + "".join(cells[i:i + 3]) + "</tr>" for i in range(0, len(cells), 3))
-    others = " | ".join(link(start + c.key, c.title) for c in directory.load().channels if c.key != channel.key)
-    return page(channel.title, f'{note}{extra}<table width="100%" cellpadding="4" border="0">{rows}</table><hr size="1">'
-                               f'<b>More channels:</b> {others}<br><br>{link(start + "keywords", "All keywords")}')
+    others = " | ".join(link(start + c.key, tr(c.title)) for c in directory.load().channels if c.key != channel.key)
+    return page(tr(channel.title), f'{note}{extra}<table width="100%" cellpadding="4" border="0">{rows}</table><hr size="1">'
+                               f'<b>{tr("More channels:")}</b> {others}<br><br>{link(start + "keywords", tr("All keywords"))}')
 
 
 def keywords_page(start: str, note: str) -> bytes:
-    parts = [f"<p><b>{link(start + c.key, c.title)}</b><br>"
+    parts = [f"<p><b>{link(start + c.key, tr(c.title))}</b><br>"
              + ", ".join(link(s.address, w) for s in c.sites for w in s.keywords) + "</p>" for c in directory.load().channels]
-    return page("Keywords", note + "<p>Press Ctrl+K and type any of these, or click it.</p>" + "".join(parts))
+    return page(tr("Keywords"), note + f"<p>{tr('Press Ctrl+K and type any of these, or click it.')}</p>" + "".join(parts))

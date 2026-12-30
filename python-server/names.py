@@ -20,6 +20,7 @@ NUMBER = b"5555555555"
 ENDINGS = ({"New User": NUMBER, "Guest": b"7777777777", "New Local#": b"5555555550"},  # as AOL writes them
            {"Neues Mitglied": b"555555", "Bereits Mitglied": b"7777", "Gast": b"5555555550"})
 AFTER = {name for ending in ENDINGS for name in ending}
+GERMAN = set(ENDINGS[1])
 
 
 def ask(place: int) -> bytes:

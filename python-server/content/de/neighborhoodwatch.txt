@@ -1,0 +1,8 @@
+Sicherheit bei AOL
+Hat Sie jemand belästigt?
+
+- Um ein Telegramm zu melden, klicken Sie in seinem Fenster auf "NUB-Verstöße melden". Der Betreiber dieses Servers bekommt den AOL-Namen und das, was Sie schreiben. Das Telegramm selbst ist nicht dabei, beschreiben Sie es also mit eigenen Worten.
+- Um Telegramme von jemandem zu sperren, klicken Sie in der Buddy-Liste auf Bearbeiten, dann auf Einstellungen und Privatsphäre.
+
+Niemand von diesem Server wird Sie je nach Ihrem Passwort fragen, weder per eMail noch im Chat oder in einem Telegramm.
+{buttons: help, news}

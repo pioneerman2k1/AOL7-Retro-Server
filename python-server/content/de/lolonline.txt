@@ -1,0 +1,27 @@
+LOL Online
+Abkürzungen aus dem Englischen, die Ihnen in Chat-Räumen und Telegrammen begegnen können:
+
+  afk - nicht an der Tastatur (away from the keyboard)
+  bak - wieder an der Tastatur (back at the keyboard)
+  brb - bin gleich zurück (be right back)
+  btw - übrigens (by the way)
+  g2g - ich muss los (got to go)
+  gmta - zwei Dumme, ein Gedanke (great minds think alike)
+  imho - meiner bescheidenen Meinung nach (in my humble opinion)
+  irl - im wirklichen Leben (in real life)
+  jk - nur ein Scherz (just kidding)
+  lol - lautes Lachen (laughing out loud)
+  np - kein Problem (no problem)
+  rofl - ich kugle mich vor Lachen (rolling on the floor laughing)
+  ttyl - bis später (talk to you later)
+  wb - willkommen zurück (welcome back)
+
+Smileys, von der Seite gelesen:
+
+  :)   fröhlich
+  :(   traurig
+  ;)   ein Zwinkern
+  :D   ein breites Grinsen
+  :P   Zunge herausstrecken
+  :*   ein Kuss
+{buttons: chat, dice, help}

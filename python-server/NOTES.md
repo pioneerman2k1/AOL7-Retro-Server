@@ -17,6 +17,14 @@ chat rooms and mail work** between the builds, and **web pages** open in AOL's b
 - `p3.py`: packet framing. `fdo.py`: atom streams (plain form, plus the prefix for protocols above 31).
 - `windows.py`: builds windows. `pages.py`: keyword pages. `relay.py`: encryption on a modern PC.
 - `names.py`: the list of screen names AOL offers at sign-on. The entries after the members have other names in the German AOL.
+- `language.py`: which language a member's AOL is in, and `tr()`, which looks up `german.py`. Nothing in the sign-on tells the
+  language, so the server first reads AOL's list of screen names: it ends with "Neues Mitglied" instead of "New User". Without
+  an answer within five seconds it goes on in English. German pages are in `content/de`, German pictures in `pictures/de`.
+  In English for everybody: what members write, board names, the welcome mail, CleverKid, dice rolls, saved web sites, the
+  messages of `aol7patch.exe`, and the line that tells whether a room is encrypted, which `aol7patch.exe` checks. The names of
+  things are those in the German AOL's own menus; the other words are ours.
+  **The German should be reviewed by a native speaker.** It was checked with a spelling and grammar program and against the English,
+  but no native speaker has read it yet.
 - `accounts.py`: screen names, salted scrypt hashes in `accounts.json`. `add` also puts `welcomemail.txt` into the new mailbox. `SignUp` lets people do it in AOL (`--no-sign-up` turns it off):
   the form sends its fields with the token of the sign-on form, `zS`; alone, 1 asks for it and 2 leaves it. The server and `accounts.py` take turns with a file `accounts.json.lock`.
 - `oscar.py`: instant messages, buddy lists (JSON per member in `buddies`), away, blocking.
@@ -57,7 +65,8 @@ Two framings, chosen by the client after the FLAP hello:
   go the same way.
 
 The German build has the same `sec.cct` as the US one. Its menus ask for other numbers (`pages.FORMS`) and its favorite
-places for German keywords (`pages.ALIASES`); services that only AOL Germany had are in `pages.MISSING`. The server's own pages stay English.
+places for German keywords (`pages.ALIASES`); services that only AOL Germany had are in `pages.MISSING`. The server's own pages and windows
+are in German (`language.py`).
 
 The Canadian build tested is the edition of a bank, with links to it in the Favourites menu and two buttons. It looks like
 the US build, but nearly every menu entry asks for its own window number (`pages.FORMS`, `PLACES`). To find these for another

@@ -11,11 +11,13 @@ import threading
 
 import art
 import fdo
+import language
 import layout
 import sealed
 import services
 import styled
 import windows
+from language import tr
 
 LOBBY, SLINGO = "Lobby", "Slingo"  # when one of these is full, "Lobby 2" opens; rooms of members have no copies
 NUMBERED = re.compile(r"(?i)(lobby|slingo)(\d{1,3})")  # of a key
@@ -351,10 +353,10 @@ def read_invitation(body: bytes) -> tuple:
 
 
 def invitation(sender: str, message: str, room: str, number: int, locked: bool = False) -> bytes:
-    readers = ("What is said in this room is encrypted: only the people in it can read it." if locked
-               else "What is said in this room is not encrypted: the owner of the server can read it.")
-    text = f"{sender} invites you to a private chat room.\n\n{message} {room}\n\n{readers}"
-    return windows.page(f"invitation{number}", "Buddy Chat Invitation", text, [("Go", JOIN + number.to_bytes(3, "big"))])
+    readers = (tr("What is said in this room is encrypted: only the people in it can read it.") if locked
+               else tr("What is said in this room is not encrypted: the owner of the server can read it."))
+    text = f"{tr('{sender} invites you to a private chat room.', sender=sender)}\n\n{message} {room}\n\n{readers}"
+    return windows.page(f"invitation{number}", tr("Buddy Chat Invitation"), text, [(tr("Go"), JOIN + number.to_bytes(3, "big"))])
 
 
 def _font_bar() -> list:
@@ -370,7 +372,7 @@ def _font_bar() -> list:
         atoms += [a(sibling if i else windows.START_OBJECT, bytes([windows.BUTTON]) + font.encode())]
     atoms += [a(windows.END_OBJECT), a(windows.SELECT_ACTION, chosen)]
     for i, (tip, picture, command) in enumerate(FONT_BUTTONS):
-        atoms += [a(sibling, bytes([windows.BUTTON])), *layout.place(190 + 25 * i, bar, 23, 19), a(layout.TIP, tip.encode()), a(art.ART, bytes.fromhex(picture)),
+        atoms += [a(sibling, bytes([windows.BUTTON])), *layout.place(190 + 25 * i, bar, 23, 19), a(layout.TIP, windows.text_bytes(tr(tip))), a(art.ART, bytes.fromhex(picture)),
                   a(windows.STYLE, layout.PICTURE_ONLY), a(windows.SELECT_ACTION, fdo.stream(*field, command))]
     return atoms
 
@@ -390,12 +392,12 @@ def room_window(name: str, visit: int, owner: bool = False, in_html: bool = True
         *layout.window("chatroom", name, 664, 345, ROOM_COLOR), a(windows.CRITERION, windows.CLOSING), a(windows.ACTION, closed),
         a(windows.START_OBJECT, bytes([windows.VIEW])), *rich, a(windows.TAG, TEXT_TAG), a(FOLLOW, b"\1"), a(MOST_TEXT, b"\x60\0"), *layout.place(5, 2, 468, 256 if in_html else 280), *(_font_bar() if in_html else []),
         *part("options"), *part("help"),
-        a(sibling, bytes([windows.LABEL]) + b"People Here - 1"), a(windows.TAG, COUNT_TAG), *layout.place(487, 32, 120, 14), a(windows.FONT, windows.SMALL_BOLD),
+        a(sibling, bytes([windows.LABEL]) + windows.text_bytes(tr("People Here - {n}", n=1))), a(windows.TAG, COUNT_TAG), *layout.place(487, 32, 120, 14), a(windows.FONT, windows.SMALL_BOLD),
         *part("tab"), a(sibling, bytes([windows.LIST])), a(windows.TAG, PEOPLE_TAG), *layout.place(478, 79, 182, 181), a(windows.SELECT_ACTION, chosen(PICKED)),
         a(sibling, bytes([windows.EDIT])), *rich, a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([60, 1]) + MAX_LINE.to_bytes(2, "big")),
         *layout.place(5, 290, 411, 24), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *part("send", send), a(windows.DEFAULT, b"\1"),
         *part("info", chosen(PICKED)), *part("ignore", chosen(IGNORE)), *(part("eject", chosen(EJECT)) if owner else []),
-        *layout.text(layout.link("notifyaol", "Notify AOL"), 536, 322, 90, 18),
+        *layout.text(layout.link("notifyaol", tr("Notify AOL")), *((500, 322, 160, 18) if language.now() else (536, 322, 90, 18))),
         a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),
         a(windows.UPDATE), a(USE_WINDOW), a(fdo.WAIT_OFF))
 
@@ -404,27 +406,28 @@ def count(people: int) -> bytes:
     """Write how many people are here, if the room's window is open. AOL's chat tool does not."""
     a = fdo.atom
     return fdo.stream(a(windows.CONTEXT_GID, windows.window_id("chatroom")), a(windows.IF_FOUND, b"\1\2"), a(windows.CONTEXT_TAG, COUNT_TAG),
-                      a(windows.WORDS, f"People Here - {people}".encode()), a(windows.END_CONTEXT), a(windows.UPDATE), a(windows.END_CONTEXT),
+                      a(windows.WORDS, windows.text_bytes(tr("People Here - {n}", n=people))), a(windows.END_CONTEXT), a(windows.UPDATE), a(windows.END_CONTEXT),
                       a(windows.SKIP_TO, b"\1"), a(windows.SKIP_TO, b"\2"))
 
 
 def notify_window(room: str = "", response_id: bytes = b"") -> bytes:
     """A short form to tell the server's owner about a problem."""
     a = fdo.atom
-    words = (f"Tell the person who runs this server about a problem{' in ' * bool(room)}<B>{html.escape(room, quote=False)}</B>. Write who it was and what happened."
-             + " What was said in the room is not sent along." * bool(room))
+    words = (tr("Tell the person who runs this server about a problem in {room}. Write who it was and what happened. What was said in the room is not sent along.",
+                room=f"<B>{html.escape(room, quote=False)}</B>") if room
+             else tr("Tell the person who runs this server about a problem. Write who it was and what happened."))
     return fdo.stream(
-        *([a(windows.RESPONSE_ID, response_id)] if response_id else []), *layout.window("notifyaol", "Notify AOL", 360, 200, ROOM_COLOR),
+        *([a(windows.RESPONSE_ID, response_id)] if response_id else []), *layout.window("notifyaol", tr("Notify AOL"), 360, 200, ROOM_COLOR),
         *layout.text(words, 10, 8, 340, 48, first=True),
         a(windows.START_SIBLING, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([50, 6]) + MAX_REPORT.to_bytes(2, "big")),
-        *layout.place(10, 60, 340, 100), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *layout.button("Send", _send_typed(NOTIFY), 145, 168, 70, 22),
+        *layout.place(10, 60, 340, 100), a(windows.WRITABLE, b"\1"), a(windows.END_DATA), *layout.button(tr("Send"), _send_typed(NOTIFY), 145, 168, 70, 22),
         a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
 def person_window(name: str, profile: str, me: bool, ignored: bool = False, owner: bool = False) -> bytes:
     """What a double click on somebody in the list opens."""
-    text = profile or ("You have not written a profile yet. Keyword: profile" if me else f"{name} has not written a profile.")
-    buttons = [("Send Message", WRITE), ("Stop Ignoring" if ignored else "Ignore", IGNORE + PICKED_ONE), ("Eject", EJECT + PICKED_ONE)]
+    text = profile or (tr("You have not written a profile yet. Keyword: profile") if me else tr("{name} has not written a profile.", name=name))
+    buttons = [(tr("Send Message"), WRITE), (tr("Stop Ignoring") if ignored else tr("Ignore"), IGNORE + PICKED_ONE), (tr("Eject"), EJECT + PICKED_ONE)]
     return windows.page("person", name, text, [] if me else buttons[:2 + owner])
 
 
@@ -446,26 +449,26 @@ def list_window(rooms: list, message: str = "", response_id: bytes = b"", only_p
     listing = lambda tag, lines, x, y, width, height: [
         a(windows.START_SIBLING, bytes([windows.LIST])), *([a(windows.TAG, tag)] if tag else []), a(windows.TABS, COUNT_AT), *layout.place(x, y, width, height),
         a(windows.FONT, windows.SMALL), *windows.choices(lines, 30, 4)[2:]]
-    links = lambda *pairs: "<BR>".join(f"- {layout.link(keyword, words)}" for keyword, words in pairs if works(keyword))
+    links = lambda *pairs: "<BR>".join(f"- {layout.link(keyword, tr(words))}" for keyword, words in pairs if works(keyword))
     atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
-    atoms += [*layout.window("chatlist", "AOL Chat Room Listings", 602, 418, services.PANEL), *part("head", first=True), *part("main"), *part("help"),
-              *layout.text("<B>Search All Chats by Topic:</B>", 10, 70, 190, 16),
+    atoms += [*layout.window("chatlist", tr("AOL Chat Room Listings"), 602, 418, services.PANEL), *part("head", first=True), *part("main"), *part("help"),
+              *layout.text(f"<B>{tr('Search All Chats by Topic:')}</B>", 10, 70, 190, 16),
               a(windows.START_SIBLING, bytes([windows.EDIT])), a(windows.TAG, TYPED_TAG), a(windows.SIZE, bytes([MAX_NAME, 1]) + MAX_NAME.to_bytes(2, "big")),
               *layout.place(10, 86, 144, 22), a(windows.WRITABLE, b"\1"), a(windows.END_DATA),
               *part("search", _send_typed(FIND)), a(windows.DEFAULT, b"\1"),
               *layout.text(html.escape(message, quote=False).replace("\n", "<BR>"), 222, 66, 196, 54),
               *part("tab1on" if kind == SERVERS else "tab1off", show(SERVERS)), *part("tab2on" if kind == MEMBERS else "tab2off", show(MEMBERS)),
               *(atom for name in ("steps", "left", "gap", "right", "low") for atom in part(name)),
-              *listing(b"", [("Found" if found else "Members' Rooms" if kind == MEMBERS else "This Server", show(kind))], 16, 203, 144, 177),
+              *listing(b"", [(tr("Found") if found else tr("Members' Rooms") if kind == MEMBERS else tr("This Server"), show(kind))], 16, 203, 144, 177),
               *listing(ROOMS_TAG, [(room_line(name, people), GO_IN + i.to_bytes(2, "big")) for i, (name, people) in enumerate(rooms)], 166, 203, 239, 161),
               *part("go", chosen(GO)), *part("who", chosen(WHO)), *part("more"),
-              *layout.text("<B>Make new friends online</B><BR>" + links(("chatnow", "Chat Now"), ("memberdirectory", "Member Directory"), ("slingo", "Slingo Room")), 432, 72, 168, 72)]
+              *layout.text(f"<B>{tr('Make new friends online')}</B><BR>" + links(("chatnow", "Chat Now"), ("memberdirectory", "Member Directory"), ("slingo", "Slingo Room")), 432, 72, 168, 72)]
     if not only_public:
         atoms += [*part("own", show(START)), *part("private", show(PRIVATE))]
-    atoms += [*layout.text("<B>HOT STUFF!</B><BR>" + links(("games", "Play Free Online Games"), ("radio", "Listen to Radio"), ("boards", "Message Boards")), 432, 222, 168, 72),
-              *layout.text("<B>Express Yourself</B>", 432, 314, 168, 17), *part("face"),
+    atoms += [*layout.text(f"<B>{tr('HOT STUFF!')}</B><BR>" + links(("games", "Play Free Online Games"), ("radio", "Listen to Radio"), ("boards", "Message Boards")), 432, 222, 168, 72),
+              *layout.text(f"<B>{tr('Express Yourself')}</B>", 432, 314, 168, 17), *part("face"),
               *layout.text(links(("dice", "Roll dice"), ("lolonline", "Smileys and LOL")), 495, 338, 106, 50),
-              *layout.text("AOL Keyword: Chat Room Listings", 386, 400, 214, 17)]
+              *layout.text(tr("AOL Keyword: Chat Room Listings"), 386, 400, 214, 17)]
     return fdo.stream(*atoms, a(windows.END_OBJECT), a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))
 
 
@@ -478,15 +481,15 @@ def room_line(name: str, people: int) -> str:
 
 
 def start_window(response_id: bytes = b"") -> bytes:
-    return _question("startchat", "Start Your Own Chat", ["Type a name for your room. Everyone can see it in the list and come in.", "", "If the room exists, you enter it."],
-                     4, "Room:", "", MAX_NAME, "Enter", ENTER, response_id)
+    return _question("startchat", tr("Start Your Own Chat"), [tr("Type a name for your room. Everyone can see it in the list and come in."), "", tr("If the room exists, you enter it.")],
+                     4, tr("Room:"), "", MAX_NAME, tr("Enter"), ENTER, response_id)
 
 
 def directory_window(message: str = "", response_id: bytes = b"", entries=()) -> bytes:
     """A field for words to find members by, and those found."""
-    lines = [message or "Type words to look for in screen names and profiles.", "",
-             "Only members who wrote a profile are listed. To be listed yourself, use keyword: profile."]
-    return _question("memberdirectory", "Member Directory", lines, 5, "Find:", "", MAX_WORDS, "Search", SEARCH, response_id,
+    lines = [message or tr("Type words to look for in screen names and profiles."), "",
+             tr("Only members who wrote a profile are listed. To be listed yourself, use keyword: profile.")]
+    return _question("memberdirectory", tr("Member Directory"), lines, 5, tr("Find:"), "", MAX_WORDS, tr("Search"), SEARCH, response_id,
                      entries=entries, chosen=FOUND)
 
 
@@ -499,8 +502,8 @@ def _send_typed(token: bytes) -> bytes:
 
 def member_window(message: str = "", response_id: bytes = b"") -> bytes:
     """A field for the screen name of a member whose profile to show."""
-    lines = [*([message, ""] if message else []), "Type a screen name to see that member's profile."]
-    return _question("memberprofile", "Member Profile", lines, 4, "Name:", "", 16, "OK", LOOK_UP, response_id)
+    lines = [*([message, ""] if message else []), tr("Type a screen name to see that member's profile.")]
+    return _question("memberprofile", tr("Member Profile"), lines, 4, tr("Name:"), "", 16, "OK", LOOK_UP, response_id)
 
 
 def _question(key: str, title: str, lines: list, height: int, label: str, typed: str, longest: int, button: str, token: bytes,
@@ -511,19 +514,19 @@ def _question(key: str, title: str, lines: list, height: int, label: str, typed:
     body = windows.text_bytes("\n".join(lines))
     atoms = [a(windows.RESPONSE_ID, response_id)] if response_id else []
     atoms += [a(windows.PRESET_GID, windows.window_id(key)),
-              a(windows.START_OBJECT, bytes([windows.WINDOW]) + title.encode()),
+              a(windows.START_OBJECT, bytes([windows.WINDOW]) + windows.text_bytes(title)),
               a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER), windows.color(windows.FACE, windows.CREAM),
               *windows.head(title, windows.PICTURES.get(key, "")), a(windows.START_SIBLING, bytes([windows.VIEW])), a(windows.SIZE, bytes([44, height]))]
     atoms += [a(windows.APPEND, body[i:i + windows.TEXT_CHUNK]) for i in range(0, len(body), windows.TEXT_CHUNK)]
     listed = windows.choices([(entry, chosen + i.to_bytes(2, "big")) for i, entry in enumerate(entries)], 44, 8)
-    others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + f"  {text}  ".encode()), *windows.colors(),
+    others = [atom for text, action in more for atom in (a(windows.START_SIBLING, bytes([windows.BUTTON]) + windows.text_bytes(f"  {text}  ")), *windows.colors(),
                                                          a(windows.SELECT_ACTION, action))]
     return fdo.stream(
         *atoms, a(windows.END_DATA), *listed,
-        a(windows.START_SIBLING, bytes([windows.EDIT]) + label.encode()), a(windows.TAG, TYPED_TAG),
+        a(windows.START_SIBLING, bytes([windows.EDIT]) + windows.text_bytes(label)), a(windows.TAG, TYPED_TAG),
         a(windows.SIZE, bytes([longest + 4, 1]) + longest.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"),
-        a(windows.WRITABLE, yes), *([a(windows.APPEND, typed.encode())] if typed else []), a(windows.END_DATA),
+        a(windows.WRITABLE, yes), *([a(windows.APPEND, windows.text_bytes(typed))] if typed else []), a(windows.END_DATA),
         a(windows.START_SIBLING, bytes([windows.GROUP])), a(windows.ORIENTATION, windows.ROW),
-        a(windows.START_OBJECT, bytes([windows.BUTTON]) + f"  {button}  ".encode()), *windows.colors(), a(windows.DEFAULT, yes),
+        a(windows.START_OBJECT, bytes([windows.BUTTON]) + windows.text_bytes(f"  {button}  ")), *windows.colors(), a(windows.DEFAULT, yes),
         a(windows.SELECT_ACTION, _send_typed(token)), *others, a(windows.END_OBJECT), a(windows.END_OBJECT),
         a(windows.CONTEXT_TAG, TYPED_TAG), a(windows.FOCUS), a(windows.END_CONTEXT), a(windows.UPDATE), a(fdo.WAIT_OFF))

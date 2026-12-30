@@ -3,6 +3,7 @@ import zlib
 
 import art
 import fdo
+from language import tr
 
 GROUP, WINDOW, LIST, BUTTON, LABEL, VIEW, EDIT = 0, 1, 4, 6, 7, 8, 9  # object types
 START_OBJECT, START_SIBLING, END_OBJECT, CLOSE = (1, 0), (1, 1), (1, 2), (1, 3)
@@ -137,29 +138,29 @@ def _typing_form(name: str, title: str, message: str, rows: int, fields: list, b
     """``fields``: (label, characters, hide what is typed); ``typed`` is already in the first. The button sends them all as SIGN_ON; ``others`` are (label, what to send)."""
     a, yes = fdo.atom, b"\1"
     atoms = [a(PRESET_GID, window_id(name)),
-             a(START_OBJECT, bytes([WINDOW]) + title.encode()), a(ORIENTATION, COLUMN), a(POSITION, CENTER), color(FACE, CREAM),
+             a(START_OBJECT, bytes([WINDOW]) + text_bytes(title)), a(ORIENTATION, COLUMN), a(POSITION, CENTER), color(FACE, CREAM),
              a(START_OBJECT, bytes([VIEW])), a(SIZE, bytes([44, rows])), a(APPEND, text_bytes(message)), a(END_DATA)]
     collect = [a(START_EXTRACT), a(BUFFER_TOKEN, SIGN_ON)]
     for tag, (label, size, hide) in enumerate(fields, 1):
-        atoms += [a(START_SIBLING, bytes([EDIT]) + label.encode()), a(SIZE, bytes([20, 1]) + size.to_bytes(2, "big")),
+        atoms += [a(START_SIBLING, bytes([EDIT]) + text_bytes(label)), a(SIZE, bytes([20, 1]) + size.to_bytes(2, "big")),
                   a(TAG, bytes([tag])), a(TITLE_LEFT, b"\0"), a(WRITABLE, yes), *([a(HIDE_TYPING, yes)] if hide else []),
                   *([a(APPEND, text_bytes(typed)), a(END_DATA)] if typed and tag == 1 else [])]
         collect += [a(CONTEXT_TAG, bytes([tag])), a(GET_DATA), a(END_CONTEXT)]
-    atoms += [a(START_SIBLING, bytes([BUTTON]) + f"  {button}  ".encode()), *colors(), a(DEFAULT, yes),
+    atoms += [a(START_SIBLING, bytes([BUTTON]) + text_bytes(f"  {button}  ")), *colors(), a(DEFAULT, yes),
               a(SELECT_ACTION, fdo.stream(*collect, a(END_EXTRACT), a(SEND_BUFFER)))]
     for label, what in others:
-        atoms += [a(START_SIBLING, bytes([BUTTON]) + f"  {label}  ".encode()), *colors(), a(SELECT_ACTION, ask(SIGN_ON + what))]
+        atoms += [a(START_SIBLING, bytes([BUTTON]) + text_bytes(f"  {label}  ")), *colors(), a(SELECT_ACTION, ask(SIGN_ON + what))]
     return fdo.stream(*atoms, a(END_OBJECT), a(CONTEXT_TAG, yes), a(FOCUS), a(END_CONTEXT), a(UPDATE), a(fdo.WAIT_OFF))
 
 
 def sign_on_form(message: str, name_size: int, password_size: int, sign_up: bool = False) -> bytes:
     """Ask for a screen name and password; the button sends both as SIGN_ON."""
-    return _typing_form("signon", "Sign On", message, 3, [("Screen Name:", name_size, False), ("Password:", password_size, True)], "Sign On",
-                        [("Create a Screen Name", SIGN_UP)] if sign_up else [])
+    return _typing_form("signon", tr("Sign On"), message, 3, [(tr("Screen Name:"), name_size, False), (tr("Password:"), password_size, True)], tr("Sign On"),
+                        [(tr("Create a Screen Name"), SIGN_UP)] if sign_up else [])
 
 
 def sign_up_form(message: str, name_size: int, password_size: int, code_size: int = 0, name: str = "") -> bytes:
     """For a new member. ``code_size`` is 0 if no invitation code is needed."""
-    return _typing_form("signup", "Create a Screen Name", message, 7,
-                        [("Screen Name:", name_size, False), ("Password:", password_size, True), ("Password again:", password_size, True),
-                         *([("Invitation code:", code_size, False)] if code_size else [])], "Create", [("Back", BACK)], name)
+    return _typing_form("signup", tr("Create a Screen Name"), message, 7,
+                        [(tr("Screen Name:"), name_size, False), (tr("Password:"), password_size, True), (tr("Password again:"), password_size, True),
+                         *([(tr("Invitation code:"), code_size, False)] if code_size else [])], tr("Create"), [(tr("Back"), BACK)], name)

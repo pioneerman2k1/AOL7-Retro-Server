@@ -1,0 +1,12 @@
+Hilfe
+Drücken Sie Strg+K, geben Sie ein Stichwort ein und drücken Sie die Eingabetaste.
+
+In einem Telegramm beginnt die Eingabetaste eine neue Zeile. Zum Abschicken klicken Sie auf Abschicken oder drücken Strg+Eingabe.
+
+Für eigene Abwesenheitsmitteilungen klicken Sie in der Buddy-Liste auf Abwesend und dann auf Bearbeiten. Erscheint dort kein Menü, haben Sie sich als Gast angemeldet: Melden Sie sich ab und wählen Sie Ihren eigenen Namen in der Liste.
+
+Das Stichwort keywords zeigt alle Web-Seiten und Channels, etwa nick, kids, spiele, radio, shopping und quotes.
+
+Andere Stichwörter auf diesem Server:
+{keywords}
+{buttons: news, about, parentalcontrols}

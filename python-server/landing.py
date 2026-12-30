@@ -7,6 +7,7 @@ gone, so the links go to a page that says so (DEAD). Never ask for anything here
 import html
 
 import sites
+from language import tr
 
 DEAD = "notyet"
 
@@ -46,7 +47,7 @@ def _anywhere(start: str) -> bytes:
     things = (("AOLTV", "E-mail, Buddy List, instant messages and chat on your TV", DEAD), ("Handheld", "", DEAD), ("Cell Phone", "", DEAD), ("Work", "", DEAD),
               ("My AOL", "", "myaol"), ("Mobile Communicator", "", DEAD), ("AOLbyPhone", "Your e-mail, news, restaurant reviews and movie listings by voice, from any phone", DEAD))
     rows = "".join(f'<tr><td width="170"><font face="Arial,Helvetica" size="2"><b>{_link(start, where, name)}</b></font></td>'
-                   f'<td><font face="Arial,Helvetica" size="2">{about or "&nbsp;"}</font></td></tr>' for name, about, where in things)
+                   f'<td><font face="Arial,Helvetica" size="2">{tr(about) or "&nbsp;"}</font></td></tr>' for name, about, where in things)
     return _frame("AOL Anywhere", "#00009c", "#0063ce", f'<table width="100%" cellpadding="5" cellspacing="0" border="0">{rows}</table>')
 
 
@@ -61,7 +62,7 @@ def _rewards(start: str) -> bytes:
 
 
 def _later(start: str) -> bytes:
-    return _frame("Not Available Yet", "#00009c", "#0063ce", f"<p>This page is not available yet on this server.</p><p>{_link(start, '', 'Start page')}</p>")
+    return _frame(tr("Not Available Yet"), "#00009c", "#0063ce", f"<p>{tr('This page is not available yet on this server.')}</p><p>{_link(start, '', tr('Start page'))}</p>")
 
 
 PAGES = {"anywhere": _anywhere, "rewards": _rewards, DEAD: _later}

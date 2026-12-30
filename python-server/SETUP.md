@@ -323,6 +323,13 @@ without a restart. In the text, `[words|keyword]` and `[words|http://address]` a
 the large story, and `{buttons: ...}` is the band at the bottom. The headlines are the pages that `{buttons: ...}` in `news.txt` names. To change its pictures, replace the GIF files in `pictures` with
 others of the same size, or edit `pictures/draw.py` and run it (needs Pillow); then restart the server.
 
+Members with the German AOL see the page of the same name in `content/de` instead, if there is one. So if you change a page that
+is also there, change both, or delete the German one.
+Words in windows are in `german.py`.
+
+**The German translation should be reviewed by a native speaker.** None has read it yet. Corrections are welcome: the pages are in
+`content/de`, the words in windows in `german.py`, and the words in pictures in `pictures/draw.py`.
+
 ## If something goes wrong
 
 | What you see | Try |

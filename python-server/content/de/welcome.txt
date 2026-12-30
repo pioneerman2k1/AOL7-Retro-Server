@@ -1,0 +1,10 @@
+Willkommen, {name}!
+Sie sind online, mit AOL 7.0 von 2002.
+
+Nachrichten, Sport und das Web sind hier wie 2001.
+
+AOL Nachrichten:
+{headlines}
+
+Drücken Sie Strg+K und geben Sie ein Stichwort ein, etwa nick, wetter oder spiele. Das Stichwort keywords zeigt alle.
+{buttons: news, aollive, chat, help, about}

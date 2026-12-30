@@ -13,8 +13,10 @@ from pathlib import Path
 
 import fdo
 import files
+import language
 import sealed
 from accounts import key
+from language import tr
 
 FILE = Path(__file__).with_name("mail.db")
 # requests from AOL
@@ -162,6 +164,7 @@ class Mail:
         self.lock = threading.Lock()
         self.internet = None  # internet.Internet, if mail can leave this server
         self.online = {}  # account key -> function that sends a request to that member's AOL
+        self.languages = {}  # account key -> the language that member's AOL had last
         if path != ":memory:":
             Path(path).touch(mode=0o600)
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -314,8 +317,8 @@ class Mail:
                 tell(b"aT" + notice(True))
         return receivers
 
-    def join(self, owner: str, tell):
-        self.online[key(owner)] = tell
+    def join(self, owner: str, tell, speaks: str = language.ENGLISH):
+        self.online[key(owner)], self.languages[key(owner)] = tell, speaks
 
     def leave(self, owner: str, tell):
         """As on AOL, mail that was read moves to Old Mail at the end of a visit."""
@@ -341,35 +344,35 @@ class Mail:
                                     " where owner=? and message=?", (key(owner), number)).fetchone()
             seen = dict(self.db.execute("select owner, read from box where message=? and list!='sent'", (number,)))
         if not found:
-            return "This message is no longer there."
+            return tr("This message is no longer there.")
         people = [key(name) for names in found[1:] for name in names.split(", ") if name and "@" not in name]
         outside = [name for names in found[1:] for name in names.split(", ") if "@" in name]
         if key(found[0]) == key(owner):
             people += seen
         lines = []
         for who in dict.fromkeys(people):
-            when = "Deleted" if who not in seen else "Not yet read"
+            when = tr("Deleted") if who not in seen else tr("Not yet read")
             if seen.get(who):
-                when = f"Read on {_day(seen[who])}"
+                when = tr("Read on {day}", day=_day(seen[who]))
             lines.append(f"{members.get(who, who)}: {when}")
-        lines += [f"{name}: On the internet, so not known" for name in dict.fromkeys(outside)]
+        lines += [f"{name}: {tr('On the internet, so not known')}" for name in dict.fromkeys(outside)]
         return "\n".join(lines)
 
     def unsend(self, owner: str, number: int) -> str:
         """Take a message back while nobody has read it. Returns what to tell its writer."""
         with self.lock, self.db:
             if not self.db.execute("select 1 from box where owner=? and message=? and list='sent'", (key(owner), number)).fetchone():
-                return "Only mail that you sent can be taken back."
+                return tr("Only mail that you sent can be taken back.")
             if "@" in "".join(self.db.execute("select recipients, copies from message where id=?", (number,)).fetchone()):
-                return "Mail to the internet cannot be taken back."
+                return tr("Mail to the internet cannot be taken back.")
             people = self.db.execute("select owner, read from box where message=? and list!='sent'", (number,)).fetchall()
             if not people or any(read for _, read in people):
-                return "This message can no longer be taken back, because it has been read or deleted."
+                return tr("This message can no longer be taken back, because it has been read or deleted.")
             self.db.execute("delete from box where message=?", (number,))
             self.db.execute("delete from message where id=?", (number,))
         for who, _ in people:
             self.lower_flag(who)
-        return "The message was taken back. It is gone the next time you open your mailbox."
+        return tr("The message was taken back. It is gone the next time you open your mailbox.")
 
     def rows(self, owner: str, name: str) -> list:
         """[(number, date, sender or receivers, subject, read, has a file)], newest first."""
@@ -394,8 +397,9 @@ class Mail:
         with self.lock, self.db:
             if not self.db.execute("delete from receipt where message=? and owner=?", (number, key(owner))).rowcount:
                 return
-        text = f"{owner} read the mail that you sent on {_day(sent)}. It was read on {_day(now())}."
-        self.deliver(writer, ROBOT, "Return Receipt", text.encode("latin-1", "replace"))
+        with language.speaking(self.languages.get(key(writer), language.ENGLISH)):
+            text = tr("{name} read the mail that you sent on {sent}. It was read on {read}.", name=owner, sent=_day(sent), read=_day(now()))
+            self.deliver(writer, ROBOT, tr("Return Receipt"), text.encode("latin-1", "replace"))
 
     def has_room(self, owner: str) -> bool:
         with self.lock:
@@ -437,8 +441,7 @@ def now() -> int:
 
 
 def _day(when: int) -> str:
-    day = time.localtime(when)
-    return f"{time.strftime('%B', day)} {day.tm_mday}, {day.tm_year} at {day.tm_hour}:{day.tm_min:02} (server time)"
+    return language.moment(when)
 
 
 def notice(unread: bool) -> bytes:
@@ -467,7 +470,7 @@ def message(number: int, found: tuple, marked: bool = False, file: File = None) 
         if names:
             atoms.append(a(KIND, bytes([0, kind])))
             atoms += [a(ADDRESS, _bytes(name) + b"\0") for name in names.split(", ")]
-    atoms.append(a(SUBJECT, sealed.mark(number) if marked else _bytes(subject or "(No Subject)") + b"\0"))
+    atoms.append(a(SUBJECT, sealed.mark(number) if marked else _bytes(subject or tr("(No Subject)")) + b"\0"))
     if file:  # before the text, because AOL draws the top of its window when that begins
         atoms += [a(ATTACHED), a(ATTACHED_KIND, A_FILE), a(FILE_NAME, sealed.mark(number) if marked else file.name + b"\0"),
                   a(FILE_SIZE, file.size.to_bytes(4, "big")), a(ATTACHED_END)]
@@ -481,7 +484,7 @@ def sent() -> bytes:
 
 
 def not_sent(reason: str) -> bytes:
-    return fdo.stream(fdo.atom(PROBLEM, b"\1" + _bytes(reason) + b"\0"), fdo.atom(FAILED), fdo.atom(fdo.WAIT_OFF))
+    return fdo.stream(fdo.atom(PROBLEM, b"\1" + _bytes(language.told(reason)) + b"\0"), fdo.atom(FAILED), fdo.atom(fdo.WAIT_OFF))
 
 
 def _date(when: int) -> bytes:

@@ -14,6 +14,7 @@ had, so the ones here are the server's, with the same words. No source was found
 board of AOL 7.0, and its form for a message has only a subject and a text: both are this server's own additions.
 """
 import argparse
+import datetime
 import html
 import re
 import sqlite3
@@ -23,9 +24,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import fdo
+import language
 import layout
 import sites
 import windows
+from language import several, tr
 from accounts import key
 
 FILE = Path(__file__).with_name("boards.db")
@@ -47,7 +50,7 @@ COLUMN_AT = b"\x32"               # where the second column of a list starts, in
 MAX_SHOWN = 64                   # characters of a line in a list
 PAPER, VIOLET = "e8ecd8", "6666cc"
 BUTTON, SMALL_BUTTON = (VIOLET, "ffffff", "9999ff", windows.BOLD), (VIOLET, "ffffff", "9999ff", windows.SMALL)
-BAR = [("HELP", 42, windows.OPEN_PAGE + windows.number("help").to_bytes(2, "big"))]
+HELP = windows.OPEN_PAGE + windows.number("help").to_bytes(2, "big")
 KEPT = "Members and the server's owner can read it until it is deleted."
 
 
@@ -336,8 +339,7 @@ def _jpeg(data: bytes) -> tuple:
 
 
 def _day(when: int, whole: bool = False) -> str:
-    t = time.localtime(when)
-    return f"{time.strftime('%b', t)} {t.tm_mday}, {t.tm_year}" + (f" at {t.tm_hour}:{t.tm_min:02} (server time)" if whole else "")
+    return language.moment(when, short=True) if whole else language.date(datetime.date.fromtimestamp(when), short=True)
 
 
 def _count(number: int, what: str) -> str:
@@ -367,6 +369,11 @@ def read_post(body: bytes) -> tuple:
     return found[0] or "", found[1] or "", found[2]
 
 
+def _bar() -> list:
+    """What is always in the bar below."""
+    return [(tr("HELP"), 42, HELP)]
+
+
 def _board(key: str, title: str, about: str, heads: tuple, lines: list, buttons: list, bar: list, response_id: bytes) -> bytes:
     """A window like those of AOL 7.0's message boards (a screenshot of September 2001 exists): two columns, violet buttons
     and a violet bar. ``lines``: (text, number, request). ``buttons`` and ``bar``: (label, width, request); without a
@@ -374,7 +381,7 @@ def _board(key: str, title: str, about: str, heads: tuple, lines: list, buttons:
     a, act = fdo.atom, windows.ask
     open_line = fdo.stream(a(windows.START_EXTRACT), a(windows.BUFFER_TOKEN, OPEN), a(windows.CONTEXT_TAG, LIST_TAG), a(windows.GET_DATA),
                            a(windows.END_CONTEXT), a(windows.END_EXTRACT), a(windows.SEND_BUFFER))
-    label = lambda text, x, y, width: [a(windows.START_SIBLING, bytes([windows.LABEL]) + text.encode()), *layout.place(x, y, width, 16), a(windows.FONT, windows.BOLD)]
+    label = lambda text, x, y, width: [a(windows.START_SIBLING, bytes([windows.LABEL]) + windows.text_bytes(text)), *layout.place(x, y, width, 16), a(windows.FONT, windows.BOLD)]
     shown = {}
     for text, number, request in lines:
         line, same = f"{text[:MAX_SHOWN]}\t{number}", 1
@@ -390,7 +397,7 @@ def _board(key: str, title: str, about: str, heads: tuple, lines: list, buttons:
     x = 40
     for i, (text, width, request) in enumerate(bar):
         made = layout.button(text, act(request), x, 312, width, 16, SMALL_BUTTON)
-        band += made if i else [a(windows.START_OBJECT, bytes([windows.BUTTON]) + text.encode()), *made[1:]]
+        band += made if i else [a(windows.START_OBJECT, bytes([windows.BUTTON]) + windows.text_bytes(text)), *made[1:]]
         x += width + 10
     if lines or buttons:
         atoms += [*label(heads[0], 12, 42, 200), *label(heads[1], 412, 42, 130), a(windows.START_SIBLING, bytes([windows.LIST])), a(windows.TAG, LIST_TAG), a(windows.TABS, COLUMN_AT), *layout.place(12, 60, 538, 206),
@@ -417,48 +424,48 @@ def boards_window(boards: list, counts: dict, response_id: bytes = b"") -> bytes
     lines = []
     for board in boards:
         topics, new = counts.get(board.key, (0, 0))
-        lines.append((board.title + (f" ({new} new)" if new else ""), topics, ask(TOPICS, windows.number(board.key))))
-    about = "Talk about anything here. Choose a board to see its subjects. Find New lists the subjects with posts you have not read." if lines else "This server has no message boards."
-    return _board("boards", "Message Boards", about, ("Boards", "Subjects"), lines,
-                  [("List Subjects", 112, b""), ("Find New", 84, ask(FIND_NEW))] if lines else [], BAR, response_id)
+        lines.append((board.title + (tr(" ({new} new)", new=new) if new else ""), topics, ask(TOPICS, windows.number(board.key))))
+    about = tr("Talk about anything here. Choose a board to see its subjects. Find New lists the subjects with posts you have not read.") if lines else tr("This server has no message boards.")
+    return _board("boards", tr("Message Boards"), about, (tr("Boards"), tr("Subjects")), lines,
+                  [(tr("List Subjects"), 112, b""), (tr("Find New"), 84, ask(FIND_NEW))] if lines else [], _bar(), response_id)
 
 
 def topics_window(board, topics: list, page: int, titles: dict, response_id: bytes = b"") -> bytes:
     """The topics of a board, or those with new messages on all boards if ``board`` is None."""
     more, topics = len(topics) > PER_PAGE, topics[:PER_PAGE]
-    lines = [((f"{titles[t.board]}: " if not board else "") + t.title + (f" ({t.new} new)" if t.new else ""), t.messages, ask(READ, t.number)) for t in topics]
+    lines = [((f"{titles[t.board]}: " if not board else "") + t.title + (tr(" ({new} new)", new=t.new) if t.new else ""), t.messages, ask(READ, t.number)) for t in topics]
     what, number = (TOPICS, windows.number(board.key)) if board else (FIND_NEW, 0)
-    about = (board.about if board else "") or "Subjects with posts you have not read, on all boards."
+    about = (board.about if board else "") or tr("Subjects with posts you have not read, on all boards.")
     if not topics:
-        about = f"{board.about.rstrip('.') + '. ' if board.about else ''}There are no posts on this board yet." if board else "There are no new posts."
-    buttons = [("Read Post", 84, b"")] if topics else []
+        about = f"{board.about.rstrip('.') + '. ' if board.about else ''}{tr('There are no posts on this board yet.')}" if board else tr("There are no new posts.")
+    buttons = [(tr("Read Post"), 84, b"")] if topics else []
     if page:
-        buttons.append(("Newer", 58, ask(what, number, page - 1)))
+        buttons.append((tr("Newer"), 58, ask(what, number, page - 1)))
     if more and page < LAST_PAGE:
-        buttons.append(("More", 54, ask(what, number, page + 1)))
+        buttons.append((tr("More"), 54, ask(what, number, page + 1)))
     if board:
-        buttons += [("Create Subject", 116, ask(WRITE, number)), ("Create Poll", 90, ask(POLL, number))]
-    bar = [("ALL BOARDS", 74, ask(BOARDS)), *([("MARK ALL READ", 88, ask(MARK_READ, number))] if any(t.new for t in topics) else []), *BAR]
-    return _board("board", f"{board.title} Board" if board else "New Posts", about, ("Subjects", "Postings"), lines, buttons, bar, response_id)
+        buttons += [(tr("Create Subject"), 116, ask(WRITE, number)), (tr("Create Poll"), 90, ask(POLL, number))]
+    bar = [(tr("ALL BOARDS"), 74, ask(BOARDS)), *([(tr("MARK ALL READ"), 88, ask(MARK_READ, number))] if any(t.new for t in topics) else []), *_bar()]
+    return _board("board", tr("{title} Board", title=board.title) if board else tr("New Posts"), about, (tr("Subjects"), tr("Postings")), lines, buttons, bar, response_id)
 
 
 def message_window(message: Message, numbers: list, mine: bool, votes: tuple = ({}, None)) -> bytes:
     """``votes``: see Boards.votes."""
     at = numbers.index(message.number)
-    text = f"From: {message.name}\nDate: {_day(message.written, True)}\nMessage {at + 1} of {len(numbers)}\n\n{message.text}".rstrip()
+    text = (tr("From: {name}\nDate: {date}\nMessage {n} of {all}", name=message.name, date=_day(message.written, True), n=at + 1, all=len(numbers)) + f"\n\n{message.text}").rstrip()
     choices = message.poll.split("\n") if message.poll else []
     if choices:
-        text += f"\n\nPoll: {_count(sum(votes[0].values()), 'vote')} so far. Double-click a line to vote, or to change your vote."
-    lines = [(f"{choice}: {votes[0].get(i, 0)}{' (your vote)' if votes[1] == i else ''}", ask(VOTE + i, message.number)) for i, choice in enumerate(choices)]
-    buttons = [("Previous", ask(MESSAGE, numbers[at - 1]))] if at else []
+        text += "\n\n" + several(sum(votes[0].values()), "Poll: {n} vote so far. Double-click a line to vote, or to change your vote.", "Poll: {n} votes so far. Double-click a line to vote, or to change your vote.")
+    lines = [(f"{choice}: {votes[0].get(i, 0)}{tr(' (your vote)') if votes[1] == i else ''}", ask(VOTE + i, message.number)) for i, choice in enumerate(choices)]
+    buttons = [(tr("Previous"), ask(MESSAGE, numbers[at - 1]))] if at else []
     if at + 1 < len(numbers):
-        buttons.append(("Next", ask(MESSAGE, numbers[at + 1])))
-    buttons.append(("Reply", ask(REPLY, message.topic)))
+        buttons.append((tr("Next"), ask(MESSAGE, numbers[at + 1])))
+    buttons.append((tr("Reply"), ask(REPLY, message.topic)))
     if message.picture or mine:
-        buttons.append(("See Picture" if message.picture else "Add Picture", ask(PICTURE, message.number)))
+        buttons.append((tr("See Picture") if message.picture else tr("Add Picture"), ask(PICTURE, message.number)))
     if mine:
-        buttons.append(("Delete", ask(DELETE, message.number)))
-    return windows.page("message", message.title, text, [*buttons, ("Subjects", ask(TOPICS, windows.number(message.board)))], height=8 if lines else 14, lines=lines)
+        buttons.append((tr("Delete"), ask(DELETE, message.number)))
+    return windows.page("message", message.title, text, [*buttons, (tr("Subjects"), ask(TOPICS, windows.number(message.board)))], height=8 if lines else 14, lines=lines)
 
 
 def write_window(to: str, title: str = "", poll: bool = False) -> bytes:
@@ -469,20 +476,20 @@ def write_window(to: str, title: str = "", poll: bool = False) -> bytes:
         collect += [a(windows.CONTEXT_TAG, tag), a(windows.GET_DATA), a(windows.END_CONTEXT)]
     sibling = lambda kind, text="": a(windows.START_SIBLING, bytes([kind]) + windows.text_bytes(text))
     atoms = [a(windows.PRESET_GID, windows.window_id("write")),
-             a(windows.START_OBJECT, bytes([windows.WINDOW]) + (b"Reply" if title else b"Create Poll" if poll else b"Add A Message")),
+             a(windows.START_OBJECT, bytes([windows.WINDOW]) + windows.text_bytes(tr("Reply") if title else tr("Create Poll") if poll else tr("Add A Message"))),
              a(windows.ORIENTATION, windows.COLUMN), a(windows.POSITION, windows.CENTER), windows.color(windows.FACE, windows.CREAM),
-             a(windows.START_OBJECT, bytes([windows.LABEL]) + windows.text_bytes(f"Post To:  {to}")), a(windows.FONT, windows.BOLD)]
+             a(windows.START_OBJECT, bytes([windows.LABEL]) + windows.text_bytes(tr("Post To:  {board}", board=to))), a(windows.FONT, windows.BOLD)]
     if title:
-        atoms += [sibling(windows.LABEL, f"Subject:  {title}"), a(windows.FONT, windows.SMALL_BOLD)]
+        atoms += [sibling(windows.LABEL, tr("Subject:  {title}", title=title)), a(windows.FONT, windows.SMALL_BOLD)]
     else:
-        atoms += [sibling(windows.EDIT, "Enter Subject:"), a(windows.TAG, TITLE_TAG),
+        atoms += [sibling(windows.EDIT, tr("Enter Subject:")), a(windows.TAG, TITLE_TAG),
                   a(windows.SIZE, bytes([46, 1]) + MAX_TITLE.to_bytes(2, "big")), a(windows.TITLE_LEFT, b"\0"), a(windows.WRITABLE, yes)]
-    atoms += [sibling(windows.EDIT, "Enter Text:"), a(windows.TAG, TEXT_TAG),
+    atoms += [sibling(windows.EDIT, tr("Enter Text:")), a(windows.TAG, TEXT_TAG),
               a(windows.SIZE, bytes([56, 4 if poll else 9]) + MAX_TEXT.to_bytes(2, "big")), a(windows.WRITABLE, yes)]
     if poll:
-        atoms += [sibling(windows.EDIT, f"Choices, 2 to {MOST_CHOICES}, each on its own line:"), a(windows.TAG, CHOICES_TAG),
+        atoms += [sibling(windows.EDIT, tr("Choices, 2 to {most}, each on its own line:", most=MOST_CHOICES)), a(windows.TAG, CHOICES_TAG),
                   a(windows.SIZE, bytes([56, MOST_CHOICES]) + (MOST_CHOICES * (MAX_CHOICE + 2)).to_bytes(2, "big")), a(windows.WRITABLE, yes)]
-    atoms += [sibling(windows.BUTTON, "    Post    "), *windows.colors(),
+    atoms += [sibling(windows.BUTTON, f"    {tr('Post')}    "), *windows.colors(),
               a(windows.SELECT_ACTION, fdo.stream(*collect, a(windows.END_EXTRACT), a(windows.SEND_BUFFER))),
               sibling(windows.LABEL, KEPT), a(windows.FONT, windows.SMALL), a(windows.END_OBJECT)]
     return fdo.stream(*atoms, a(windows.CONTEXT_TAG, TEXT_TAG if title else TITLE_TAG), a(windows.FOCUS), a(windows.END_CONTEXT),

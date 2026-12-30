@@ -479,6 +479,7 @@ class Phone:
         self.caller = Caller(self)
         fields = [fdo.atom(fdo.DE_DATA, v.encode()) for v in (name, "secret")]
         self.sock.sendall(token(b"Dd", b"\0\0" + fdo.stream(*fields)))
+        self.sock.sendall(token(names.ANSWER, b"\0\0" + fdo.stream(fdo.atom(fdo.DE_DATA, b"New User"))))  # AOL's list is empty
         self.caller.send(SYN)
         self.wait(10)  # the server speaks first
         self.caller.send(ACK, b"\x2a\x01\0\0\0\x05\0\0\0\x01x")

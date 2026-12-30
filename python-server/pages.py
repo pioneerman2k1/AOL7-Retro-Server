@@ -9,8 +9,11 @@ import html
 import re
 from pathlib import Path
 
+import german
+import language
 import sites
 import windows
+from language import tr
 
 FOLDER = Path(__file__).with_name("content")
 MAX_BUTTONS = 5
@@ -129,6 +132,12 @@ OWN_FORMS = {"2c9322": "buddylist", "2cf1d8": "buddylist", "2cfa2b": "buddylist"
              "2d13f1": "buddylist", "2dc193": "im", "2cedb4": "", "2d12c1": "oldmail", "2d12c2": "sentmail"}
 
 
+def read(key: str) -> str:
+    """The text of a page, in the language of this member's AOL if content has a folder with it."""
+    own = FOLDER / language.now() / f"{key}.txt"
+    return (own if language.now() and own.exists() else FOLDER / f"{key}.txt").read_text(encoding="utf-8")
+
+
 def keywords() -> list:
     return sorted(path.stem for path in FOLDER.glob("*.txt"))
 
@@ -136,7 +145,7 @@ def keywords() -> list:
 def listing(works=lambda target: True) -> str:
     """The keywords that are not web sites, one per line, as far as they work for this member. The chat rooms have no page."""
     left_out = (*UNLISTED, *stories())
-    return "\n".join(f"  {k}" for k in sorted({*(k for k in keywords() if k not in left_out), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail center", "mail controls", "notify aol", "parental controls", "radio", "sign on a friend", "buddy list", "im", "keywords", "myaol", "profile", "web"}) if works(k))
+    return "\n".join(f"  {k}" for k in sorted(german.KEYWORDS.get(k, k) if language.now() else k for k in {*(k for k in keywords() if k not in left_out), "boards", "calendar", "chat", "chat now", "member directory", "mail", "mail center", "mail controls", "notify aol", "parental controls", "radio", "sign on a friend", "buddy list", "im", "keywords", "myaol", "profile", "web"} if works(k)))
 
 
 def chosen(text: str) -> list:
@@ -147,25 +156,25 @@ def chosen(text: str) -> list:
 
 
 def title_of(key: str) -> str:
-    return (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")[0].strip()
+    return read(key).partition("\n")[0].strip()
 
 
 def targets() -> list:
     """Everything a button can lead to."""
-    return list(dict.fromkeys(keywords() + [k for name in keywords() for k in chosen((FOLDER / f"{name}.txt").read_text(encoding="utf-8"))]))
+    return list(dict.fromkeys(keywords() + [k for name in keywords() for k in chosen(read(name))]))
 
 
 def label(key: str) -> str:
     if key in ELSEWHERE:
-        return ELSEWHERE[key]
+        return tr(ELSEWHERE[key])
     if key not in keywords():
         return sites.directory.load().sites[key].title
-    title = title_of(key)
-    return key.capitalize() if key in title.lower() else title  # "News" for "AOL News"
+    title, short = title_of(key), tr(key.capitalize())
+    return short if key in title.lower() or short != key.capitalize() else title  # "News" for "AOL News"
 
 
 def stories() -> list:
-    return chosen((FOLDER / "news.txt").read_text(encoding="utf-8")) if "news" in keywords() else []
+    return chosen(read("news")) if "news" in keywords() else []
 
 
 def headlines() -> str:
@@ -195,7 +204,7 @@ def load(keyword: str, name: str, works=lambda target: True):
     key = sites.key(keyword)
     if key not in keywords():
         return None
-    title, _, text = (FOLDER / f"{key}.txt").read_text(encoding="utf-8").partition("\n")
+    title, _, text = read(key).partition("\n")
     fill = lambda s: s.strip().replace("{keywords}", listing(works)).replace("{headlines}", headlines()).replace("{name}", name)
     return key, fill(title), fill(text)
 
@@ -205,10 +214,10 @@ def open_page(keyword: str, name: str, response_id: bytes = b"", works=lambda ta
     found = load(keyword, name, works)
     if not found:
         shown, near = keyword.strip()[:40], sites.directory.load().near(keyword, keywords())
-        found = ("notfound", "Keyword Not Found",
-                 f'There is no page for "{shown}" on this server.\n\n'
-                 + (f"Did you mean: {', '.join(near)}?\n\n" if near else "")
-                 + "Keyword: keywords shows all web sites. These work as well:\n" + listing(works))
+        found = ("notfound", tr("Keyword Not Found"),
+                 tr('There is no page for "{keyword}" on this server.', keyword=shown) + "\n\n"
+                 + (tr("Did you mean: {keywords}?", keywords=", ".join(near)) + "\n\n" if near else "")
+                 + tr("Keyword: keywords shows all web sites. These work as well:") + "\n" + listing(works))
     key, title, text = found
     wanted = chosen(text)
     text = re.sub(r"\n*\{buttons:[^}]*\}", "", text)
@@ -225,7 +234,7 @@ def open_form(form: str, name: str, response_id: bytes = b"") -> list:
 
 
 def not_available(title: str = "", response_id: bytes = b"") -> list:
-    what, title = f'"{title}"' if title else "This part of AOL", title or "Not Available"
-    buttons = [(k.capitalize(), k) for k in ("help", "news", "about") if k in keywords()]
-    text = f"{what} is not available yet on this server."
+    what, title = f'"{tr(title)}"' if title else tr("This part of AOL"), tr(title or "Not Available")
+    buttons = [(label(k), k) for k in ("help", "news", "about") if k in keywords()]
+    text = tr("{what} is not available yet on this server.", what=what)
     return [windows.close("notavailable"), windows.page("notavailable", title, text, buttons, response_id)]

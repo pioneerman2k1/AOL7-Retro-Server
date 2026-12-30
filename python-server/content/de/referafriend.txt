@@ -1,0 +1,11 @@
+Freunde einladen
+Ihre Freunde können auf diesem Server mitmachen. Sie brauchen:
+
+1. AOL 7.0 auf einem Computer mit Windows
+2. das Programm aol7patch.exe und die Adresse dieses Servers
+3. einen AOL-Namen und ein Passwort
+
+Alle drei bekommen sie vom Betreiber dieses Servers. Fragen Sie dort zuerst und sagen Sie es dann Ihren Freunden.
+
+Sind Ihre Freunde hier, tragen Sie die AOL-Namen in Ihre Buddy-Liste ein. Dann sehen Sie, wann sie online sind.
+{buttons: ownserver, help}
