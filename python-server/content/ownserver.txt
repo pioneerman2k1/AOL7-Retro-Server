@@ -1,0 +1,9 @@
+Run Your Own AOL
+Anyone can run a server like this one, for friends, a club or a museum.
+
+It is a small, free Python program with no other parts to install. A setup program for Windows points AOL 7.0 at your server, and can bring back the dial-up sounds.
+
+Members can list several servers, so AOL tries the next one if the first is down.
+
+The guide is the file SETUP.md that comes with the server.
+{buttons: news, about}

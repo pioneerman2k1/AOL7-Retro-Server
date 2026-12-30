@@ -1,0 +1,9 @@
+AOL 7.0 Signs On Again
+The original AOL 7.0 for Windows 98 is back online.
+
+The service it needs went dark years ago. A small group of volunteers watched what the program says when it signs on, worked out what it wants to hear, and wrote a new server that answers it.
+
+Sign-on, "Welcome," the Buddy List, instant messages, chat rooms and "You've Got Mail" all work in the original program. The British and American editions can talk to each other.
+
+It is not connected to or endorsed by AOL.
+{buttons: news, about}

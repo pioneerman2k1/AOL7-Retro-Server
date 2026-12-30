@@ -1,0 +1,11 @@
+Radio Comes to the Toolbar
+*October 16, 2001*
+
+The new toolbar of AOL 7.0 has a Radio button. It opens Radio@AOL, with more than 75 stations: pop, rock, country, hip hop, jazz, classical and more.
+
+There are news, sports and talk stations as well, and live broadcasts of local ones such as KPIG in California and WFMU in New Jersey. For "Celebrity Spins," 28 artists chose the music, Madonna, Radiohead and Faith Hill among them.
+
+The stations are silent today. On this server, [Radio|radio] opens web sites about music and radio instead.
+
+[Read AOL's announcement|http://media.aoltimewarner.com/media/press_view.cfm?release_num=55252240]
+{buttons: news, aollive, help}

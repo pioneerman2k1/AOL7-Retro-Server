@@ -1,0 +1,11 @@
+Chat-Optionen
+Das können Sie in den Chat-Räumen dieses Servers tun:
+
+  Andere Räume finden oder einen eröffnen: Chat-Räume
+  Würfeln: Geben Sie //roll ein
+  Sehen, wer jemand ist: Doppelklick auf den Namen, oder Buddy-Info
+  Die Zeilen einer Person nicht mehr sehen: Ignorieren
+  Nur mit ausgewählten Leuten reden: Buddy-Chat in der Buddy-Liste
+
+Was dieses Menü bei AOL enthielt, ist nicht bekannt. Daher nennt diese Seite nur, was hier funktioniert.
+{buttons: chat, chatnow, memberdirectory, dice, lolonline}

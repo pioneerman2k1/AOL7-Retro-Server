@@ -1,0 +1,10 @@
+Welcome, {name}!
+You are online, with the America Online 7.0 of October 2001.
+
+Games, cartoons and homework help open as they were that year.
+
+AOL News:
+{headlines}
+
+Press Ctrl+K and type a keyword, such as kids or learning.
+{buttons: news, dice, lolonline, help, about}

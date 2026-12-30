@@ -1,0 +1,9 @@
+AOL 7.0 meldet sich wieder an
+Das originale AOL 7.0 für Windows 98 ist wieder online.
+
+Der Dienst, den es braucht, wurde vor Jahren abgeschaltet. Eine kleine Gruppe Freiwilliger beobachtete, was das Programm beim Anmelden sagt, fand heraus, was es hören will, und schrieb einen neuen Server, der ihm antwortet.
+
+Anmeldung, Begrüßung, Buddy-Liste, Telegramme, Chat-Räume und "Sie haben Post" funktionieren im Originalprogramm. Die amerikanische, die britische, die kanadische und die deutsche Fassung können miteinander reden.
+
+Es gehört nicht zu AOL und wird nicht von AOL unterstützt.
+{buttons: news, about}

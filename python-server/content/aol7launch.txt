@@ -1,0 +1,17 @@
+AOL 7.0 Is Here
+*October 16, 2001*
+
+America Online announced AOL 7.0 today. It is a free upgrade for members in the United States and Puerto Rico. Versions for other countries are to follow.
+
+What is new, according to the company:
+  • a new look, with news and services from where you live throughout the program
+  • [Radio@AOL|radioaol], the first radio built into the service
+  • AOL Box Office, for tickets to all kinds of events
+  • better mail, instant messages, Buddy List, My Calendar and media player
+  • "You've Got Pictures" takes pictures straight from a camera or scanner and stores them without a limit
+  • a Help button on the toolbar
+
+You are using that very program now.
+
+[Read AOL's announcement|http://media.aoltimewarner.com/media/press_view.cfm?release_num=55252239]
+{buttons: news, aollive, help}

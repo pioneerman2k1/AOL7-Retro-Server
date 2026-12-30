@@ -1,0 +1,11 @@
+Chat Options
+What you can do in the chat rooms of this server:
+
+  Find other rooms, or start one: Chat Room Listings
+  Roll dice: type //roll
+  See who somebody is: double-click the name, or use Buddy Info
+  Stop seeing somebody's lines: Ignore Member
+  Talk with only the people you choose: Buddy Chat, in the Buddy List
+
+It is not known what this menu had on AOL, so this page only names what works here.
+{buttons: chat, chatnow, memberdirectory, dice, lolonline}

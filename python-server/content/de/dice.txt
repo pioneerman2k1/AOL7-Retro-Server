@@ -1,0 +1,11 @@
+Würfeln
+Geben Sie dies in einem Chat-Raum ein, um zu würfeln. Alle im Raum sehen das Ergebnis.
+
+  //roll
+  Zwei Würfel mit 6 Seiten.
+
+  //roll-dice3-sides20
+  Drei Würfel mit 20 Seiten. Möglich sind bis zu 15 Würfel und 999 Seiten.
+
+Der Server würfelt, daher kann niemand schummeln.
+{buttons: chat, slingo, help}

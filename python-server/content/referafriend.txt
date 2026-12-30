@@ -1,0 +1,11 @@
+Refer Your Friend
+Friends can join you on this server. They need:
+
+1. AOL 7.0 on a computer with Windows
+2. the program aol7patch.exe and the address of this server
+3. a screen name and password
+
+The person who runs this server gives out all three. Ask them first, then tell your friend.
+
+When your friend is here, add the screen name to your Buddy List to see when they are online.
+{buttons: ownserver, help}

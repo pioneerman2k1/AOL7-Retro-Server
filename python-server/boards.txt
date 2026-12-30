@@ -1,0 +1,11 @@
+# The message boards, in the order in which they are listed: Title = what it is about
+# A board with the title or a keyword of a channel in keywords.txt gets a link there. No restart is needed.
+# Messages stay with the title: rename a board and it is empty, rename it back and they are there again.
+General = Say hello, and anything that fits nowhere else
+Entertainment = Movies, TV, books and celebrities
+Music = Bands, albums and concerts
+Games = Computer games, consoles, board games and Slingo
+Computers = Old and new computers, programs and repairs
+Sports = Teams, scores and predictions
+The Old Days = Memories of AOL and the early internet
+Help = Questions and answers about this server

@@ -1,0 +1,9 @@
+Guides and Hosts
+There are no guides on duty here, but you can get help.
+
+- Is somebody bothering you? Notify AOL in the instant message window tells the person who runs this server.
+- In a chat room, choose a name in the list and click Ignore to stop seeing what that person says.
+- Mail Controls stop mail from people you choose.
+
+For anything else, ask the person who runs this server.
+{buttons: mailcontrols, neighborhoodwatch, conditions, help}

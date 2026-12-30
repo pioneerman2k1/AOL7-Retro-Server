@@ -1,0 +1,9 @@
+Slingo
+Slingo mixed a slot machine with bingo, and was one of AOL's most popular games.
+
+The Slingo chat room is the place to talk about it. If the window for the room did not open, chat rooms are turned off for this screen name.
+
+The game itself is not on this server. It was sold for PCs as Slingo Deluxe by its maker, Funkitron. Used discs still turn up in online auctions, some of them labeled for Windows 98.
+
+If this server has the web turned on, the button opens slingo.com as it was back then. The games on that site no longer run.
+{buttons: slingo.com, help}

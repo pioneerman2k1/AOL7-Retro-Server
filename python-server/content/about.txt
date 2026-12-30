@@ -1,0 +1,16 @@
+About This Server
+This is AOL 7.0, the program America Online released on October 16, 2001. It is the original, unchanged except for the address it connects to and the security check that only AOL's own computers could answer.
+
+America Online's computers no longer answer it. This server does, with a free program written by volunteers. They worked out how AOL 7.0 talks by watching what it sends.
+
+*What works*
+Mail, instant messages, the Buddy List, chat rooms, message boards, a calendar, and the web of 2001 as the Internet Archive saved it.
+
+*Who can see what*
+Mail, instant messages and private chat rooms can be locked, so that even the person who runs this server cannot read them: [how it works|privatemail]. Rooms that anyone can enter, message boards, profiles and the web are not locked.
+
+*Who made it*
+The project started with pioneerman2k1's AOL7-Retro-Server. The code is at github.com under that name.
+
+It is not connected to or endorsed by AOL.
+{buttons: ownserver, conditions, help}

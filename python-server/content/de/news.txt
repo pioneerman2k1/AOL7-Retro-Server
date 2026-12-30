@@ -1,0 +1,14 @@
+AOL Nachrichten
+*Aus dem Herbst 2001*
+{headlines}
+
+*Von diesem Server*
+  • [AOL 7.0 meldet sich wieder an|aolreturns]
+  • [Private eMail unter Windows 98|privatemail]
+  • [Hunderte Stichwörter sind zurück|keywordsback]
+  • [Ihr eigenes AOL|ownserver]
+
+*Die Titelseiten von 2001 (englisch)*
+  • [CNN|http://www.cnn.com/]  • [BBC News|http://news.bbc.co.uk/]  • [USA Today|http://www.usatoday.com/]
+  • [ESPN|http://espn.go.com/]  • [The Weather Channel|http://www.weather.com/]
+{buttons: aol7launch, aol7record, radioaol, britney, aoleurope}

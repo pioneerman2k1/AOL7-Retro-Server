@@ -1,0 +1,9 @@
+Private Mail on Windows 98
+A computer from 1998 can now keep a secret in the 2020s.
+
+Members who start AOL with "Start AOL" send mail and instant messages locked with modern encryption. They are locked on the sender's computer and opened on the receiver's, so the people who run this server cannot read them. Private rooms opened with Buddy Chat are locked too: the first line in the room says so.
+
+Rooms that anyone can enter, message boards, web pages and Buddy Lists are not locked, and the server can see who writes to whom. Nobody outside the project has reviewed the design yet, so do not trust it with anything important.
+
+Tip: keep a copy of the folder "mailkeys" in your AOL folder. Without it, your old mail cannot be opened.
+{buttons: news, help}

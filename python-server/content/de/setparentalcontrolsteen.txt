@@ -1,0 +1,7 @@
+Kindersicherung einstellen
+Dieser AOL-Name ist auf Teen eingestellt.
+
+Im Chat können Sie die Räume des Servers betreten, etwa die Lobby, aber keine, die Mitglieder eröffnen, und niemand kann Sie in einen privaten einladen.
+
+Ändern kann das der Betreiber dieses Servers.
+{buttons: help}

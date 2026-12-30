@@ -1,0 +1,9 @@
+Guides und Betreuer
+Hier sind keine Guides im Dienst, aber Sie können Hilfe bekommen.
+
+- Belästigt Sie jemand? "NUB-Verstöße melden" im Telegramm-Fenster informiert den Betreiber dieses Servers.
+- In einem Chat-Raum wählen Sie einen Namen in der Liste und klicken auf Ignorieren. Dann sehen Sie nicht mehr, was diese Person sagt.
+- Die eMail-Sperre hält eMails von Personen auf, die Sie auswählen.
+
+Mit allem anderen wenden Sie sich an den Betreiber dieses Servers.
+{buttons: mailcontrols, neighborhoodwatch, conditions, help}

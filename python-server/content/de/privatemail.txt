@@ -1,0 +1,9 @@
+Private eMail unter Windows 98
+Ein Computer von 1998 kann wieder ein Geheimnis bewahren.
+
+Mitglieder, die AOL mit "Start AOL" starten, schicken eMails und Telegramme mit moderner Verschlüsselung. Sie werden auf dem Computer des Absenders verschlüsselt und auf dem des Empfängers geöffnet, sodass die Betreiber dieses Servers sie nicht lesen können. Auch private Räume, die mit Buddy-Chat eröffnet werden, sind verschlüsselt: Das steht in der ersten Zeile im Raum.
+
+Räume, die jeder betreten kann, Foren, Web-Seiten und Buddy-Listen sind nicht verschlüsselt, und der Server sieht, wer wem schreibt. Niemand außerhalb des Projekts hat das Verfahren bisher geprüft. Vertrauen Sie ihm also nichts Wichtiges an.
+
+Tipp: Bewahren Sie eine Kopie des Ordners "mailkeys" aus Ihrem AOL-Ordner auf. Ohne ihn lassen sich Ihre alten eMails nicht öffnen.
+{buttons: news, help}

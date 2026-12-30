@@ -1,0 +1,8 @@
+Neighborhood Watch
+Did somebody bother you?
+
+- To report an instant message, click Notify AOL in its window. The person who runs this server gets the screen name and what you write. The message itself is not included, so describe it in your own words.
+- To stop messages from somebody, click Setup in the Buddy List, then Preferences (or Settings), then Privacy.
+
+Nobody from this server will ask for your password, in mail, in chat or in an instant message.
+{buttons: help, news}

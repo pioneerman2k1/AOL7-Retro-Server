@@ -1,0 +1,9 @@
+Slingo
+Slingo war eine Mischung aus Spielautomat und Bingo und eines der beliebtesten Spiele des amerikanischen AOL.
+
+Im Chat-Raum Slingo können Sie darüber reden. Hat sich das Fenster für den Raum nicht geöffnet, sind Chat-Räume für diesen AOL-Namen gesperrt.
+
+Das Spiel selbst gibt es auf diesem Server nicht. Für den PC verkaufte es der Hersteller Funkitron als Slingo Deluxe. Gebrauchte CDs tauchen noch in Online-Auktionen auf, manche davon mit dem Hinweis auf Windows 98.
+
+Ist das Web auf diesem Server eingeschaltet, öffnet der Knopf slingo.com, wie es damals war. Die Spiele auf dieser Seite laufen nicht mehr.
+{buttons: slingo.com, help}

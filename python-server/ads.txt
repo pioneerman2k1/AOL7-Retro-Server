@@ -1,0 +1,111 @@
+# Ads from 2001 that the Internet Archive kept: size and address. ads.py shows one of them where the ad of a
+# saved page is lost. The pictures themselves are not part of this project.
+
+468x60 http://m.doubleclick.net/viewad/224345-plus2_468x60.gif
+468x60 http://m.doubleclick.net/viewad/378179-468x60_01news.gif
+468x60 http://m.doubleclick.net/viewad/383031/3-468x60.g.who-text=landing1.gif
+468x60 http://m.doubleclick.net/viewad/385403/1-elmo_doctor468x60.gif
+468x60 http://m.doubleclick.net/viewad/386402-nmn468x60.gif
+468x60 http://m.doubleclick.net/viewad/421108/468x60a.jpg
+468x60 http://m.doubleclick.net/viewad/430139-468x60_04.gif
+468x60 http://m.doubleclick.net/viewad/482898/1-halgeneric_468x60_9k.gif
+468x60 http://m.doubleclick.net/viewad/495944/468x60_arts.gif
+468x60 http://m.doubleclick.net/viewad/496962/468x60_cardeals_B5.gif
+468x60 http://m.doubleclick.net/viewad/506844-exec_468x60.gif
+468x60 http://m.doubleclick.net/viewad/516517-468x60__rq__computer_hardware_src_745.gif
+468x60 http://m.doubleclick.net/viewad/543762/1-keen_ci_doodle_468x60_13k.gif
+468x60 http://m.doubleclick.net/viewad/559286-3hh_468x60_c.gif
+468x60 http://m.doubleclick.net/viewad/582972-468x60_rh_mth_school_v2.gif
+468x60 http://m.doubleclick.net/viewad/592933/ad_468x60_ccv.gif
+468x60 http://m.doubleclick.net/viewad/600921-cbs2_mtnr_bn_4_468x60_th.gif
+468x60 http://m.doubleclick.net/viewad/603595-468x60_cai_468_60_html.gif
+468x60 http://m.doubleclick.net/viewad/605343/commd_468x60_12K3.gif
+468x60 http://m.doubleclick.net/viewad/611628-0_revision_468x60_wrap-banner2.gif
+468x60 http://m.doubleclick.net/viewad/613014-468x60_001.gif
+468x60 http://m.doubleclick.net/viewad/618659/1-loc_468x60_12k_gl.gif
+468x60 http://m.doubleclick.net/viewad/620438-tr_468x60.gif
+468x60 http://m.doubleclick.net/viewad/621120-02cy_dreams_468x60_3l.gif
+468x60 http://m.doubleclick.net/viewad/626418-1banner_468x60_sample.gif
+468x60 http://m.doubleclick.net/viewad/638639/jetski_468x60x15k_big5.gif
+
+120x60 http://m.doubleclick.net/viewad/358674-120x60_logoclick.gif
+120x60 http://m.doubleclick.net/viewad/385403/ahhhh120x60.gif
+120x60 http://m.doubleclick.net/viewad/386133-pa120x60logobrandsab.gif
+120x60 http://m.doubleclick.net/viewad/437517-120x60_ub-renew_1.gif
+120x60 http://m.doubleclick.net/viewad/490608-120x60fest1.gif
+120x60 http://m.doubleclick.net/viewad/558248/120x60flighttracker.gif
+120x60 http://m.doubleclick.net/viewad/564361/1-brandsHSW-120x60.gif
+120x60 http://m.doubleclick.net/viewad/635104-sept23_120x60.gif
+
+120x90 http://m.doubleclick.net/viewad/333928-coned120x90.gif
+120x90 http://m.doubleclick.net/viewad/369371-amtrak09_120x90ag.gif
+120x90 http://m.doubleclick.net/viewad/475697-directory_120x90.gif
+120x90 http://m.doubleclick.net/viewad/516517-120x90__rq__office_src_735.gif
+120x90 http://m.doubleclick.net/viewad/517681-submission_submitnet_120x90_banner-small.gif
+120x90 http://m.doubleclick.net/viewad/528277-ctautopix_120x90.gif
+120x90 http://m.doubleclick.net/viewad/530268/deepspace_120x90.gif
+120x90 http://m.doubleclick.net/viewad/560951-chrysler_120x90.gif
+120x90 http://m.doubleclick.net/viewad/567506-120x90_top100aaaaaaaaaaaaaa.gif
+120x90 http://m.doubleclick.net/viewad/578176-0324_youatyou_120x90.gif
+120x90 http://m.doubleclick.net/viewad/613014-120x90_002.gif
+120x90 http://m.doubleclick.net/viewad/644190/1-ORB_120x90reunite_static.gif
+
+125x125 http://m.doubleclick.net/viewad/344099/125x125jeans.gif
+125x125 http://m.doubleclick.net/viewad/346578-ti0070_textlinkboxlowrates125x125_norate_default.gif
+125x125 http://m.doubleclick.net/viewad/348158-thin_ice_125x125_6k_3loopsaa.gif
+125x125 http://m.doubleclick.net/viewad/419980/2-bannerCat_125x125A.gif
+125x125 http://m.doubleclick.net/viewad/439217-125x125screen.gif
+125x125 http://m.doubleclick.net/viewad/443557-animated125x125.gif
+125x125 http://m.doubleclick.net/viewad/490801/mi_wsj_125x125.gif
+125x125 http://m.doubleclick.net/viewad/492745/skicom125x125.gif
+125x125 http://m.doubleclick.net/viewad/567146-md_125x125.gif
+125x125 http://m.doubleclick.net/viewad/580194-lose_125x125_ver2.gif
+
+234x60 http://m.doubleclick.net/652513/bus_halfbanner_234x60.gif
+234x60 http://m.doubleclick.net/viewad/358607-careers_logo_234x60.gif
+234x60 http://m.doubleclick.net/viewad/563751-234x60novaug1aaaa.gif
+234x60 http://m.doubleclick.net/viewad/600904/1-CandGS_234x60.gif
+234x60 http://m.doubleclick.net/viewad/613316-revbear-234x60.gif
+234x60 http://m.doubleclick.net/viewad/621120-02cy_memo1_234x60_3laa.gif
+234x60 http://m.doubleclick.net/viewad/624041/hti_234x60_3frm_3lp_8k.gif
+
+88x31 http://m.doubleclick.net/viewad/348158-logo_asia_88x31_3k_static.gif
+88x31 http://m.doubleclick.net/viewad/389586-yogi88x31_2.gif
+88x31 http://m.doubleclick.net/viewad/425063-pwlogo88x31.gif
+88x31 http://m.doubleclick.net/viewad/532159-breastcancer88x31.gif
+88x31 http://m.doubleclick.net/viewad/557907/ebay_88x31.jpg
+88x31 http://m.doubleclick.net/viewad/621120-02cy_logo_88x31_static.gif
+
+120x240 http://m.doubleclick.net/viewad/380441/120x240_nasdaq_mediacoverage_1.gif
+120x240 http://m.doubleclick.net/viewad/493509-ses_120x240_v2.gif
+120x240 http://m.doubleclick.net/viewad/574839-120x240_value_10kaaaa.gif
+120x240 http://m.doubleclick.net/viewad/583209-highestrating--120x240.gif
+
+230x33 http://m.doubleclick.net/viewad/352272/1-GSCC230x33_red.gif
+230x33 http://m.doubleclick.net/viewad/399912-230x33_fp2002_230x33_tripod4.gif
+230x33 http://m.doubleclick.net/viewad/516517-230x33vacations.gif
+230x33 http://m.doubleclick.net/viewad/559286-musicdvd_230x33.gif
+230x33 http://m.doubleclick.net/viewad/567506-free_shipping230x33.gif
+
+120x600 http://m.doubleclick.net/viewad/169665-freddiemac-120x600-10k.gif
+120x600 http://m.doubleclick.net/viewad/559286-120x600_1299_120x600.gif
+120x600 http://m.doubleclick.net/viewad/603058/1-120x600_frank.gif
+120x600 http://m.doubleclick.net/viewad/633188-strategis120x600d.gif
+
+160x600 http://m.doubleclick.net/viewad/391607-160x600.gif
+160x600 http://m.doubleclick.net/viewad/493429/IA-bannerhi160x600.jpg
+160x600 http://m.doubleclick.net/viewad/557907-db2_cp_160x600.gif
+160x600 http://m.doubleclick.net/viewad/574839-160x600_10k_innovationsaa.gif
+160x600 http://m.doubleclick.net/viewad/595960-wireless_genius_160x600.gif
+160x600 http://m.doubleclick.net/viewad/621120-02cy_impression_160x600.gif
+
+300x250 http://m.doubleclick.net/viewad/557371-lb_calling_renamed01_300x250.jpg
+300x250 http://m.doubleclick.net/viewad/557907-db2_cm_300x250.gif
+300x250 http://m.doubleclick.net/viewad/582972-skippingchristmsbnr300x250.gif
+300x250 http://m.doubleclick.net/viewad/623843-dclk_300x250_default_15k3.gif
+
+336x280 http://m.doubleclick.net/557907/emanuel_336x280_20k3.gif
+336x280 http://m.doubleclick.net/viewad/346009-336x280_cluster20k1l_r4.gif
+336x280 http://m.doubleclick.net/viewad/385463-heartskip_336x280_alt.gif
+336x280 http://m.doubleclick.net/viewad/390487-bh_336x280_01.gif
+336x280 http://m.doubleclick.net/viewad/557907/1-etb_nvmon2_336x280_15k3.gif

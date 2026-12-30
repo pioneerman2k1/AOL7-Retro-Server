@@ -1,0 +1,5 @@
+Abrechnung
+Diesen Server betreibt eine Privatperson, nicht AOL. AOL schickt Ihnen dafür keine Rechnung und weiß nichts davon.
+
+Geben Sie hier niemals eine Kartennummer ein. Wenn eine Nachricht danach oder nach Ihrem Passwort fragt, antworten Sie nicht. Melden Sie sie dem Betreiber dieses Servers mit "NUB-Verstöße melden".
+{buttons: guides, help}

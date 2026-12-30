@@ -1,0 +1,9 @@
+Ihr eigenes AOL
+Jeder kann einen Server wie diesen betreiben, für Freunde, einen Verein oder ein Museum.
+
+Er ist ein kleines, freies Python-Programm, für das nichts weiter installiert werden muss. Ein Einrichtungsprogramm für Windows verbindet AOL 7.0 mit Ihrem Server und kann die Töne der Einwahl zurückbringen.
+
+Mitglieder können mehrere Server eintragen. Läuft der erste nicht, versucht AOL es beim nächsten.
+
+Die Anleitung steht in der Datei SETUP.md (englisch), die beim Server liegt.
+{buttons: news, about}

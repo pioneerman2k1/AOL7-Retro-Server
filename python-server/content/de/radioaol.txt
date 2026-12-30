@@ -1,0 +1,11 @@
+Radio in der Symbolleiste
+*16. Oktober 2001*
+
+Die neue Symbolleiste des amerikanischen AOL 7.0 hat einen Radio-Knopf. Er öffnet Radio@AOL mit über 75 Sendern: Pop, Rock, Country, Hip-Hop, Jazz, Klassik und mehr.
+
+Auch Nachrichten, Sport und Gespräche sind dabei, dazu Live-Übertragungen örtlicher Sender wie KPIG in Kalifornien und WFMU in New Jersey. Für "Celebrity Spins" haben 28 Künstler die Musik ausgesucht, darunter Madonna, Radiohead und Faith Hill.
+
+Heute sind die Sender stumm. Auf diesem Server öffnet [Radio|radio] stattdessen Web-Seiten über Musik und Radio.
+
+[Die Mitteilung von AOL lesen (englisch)|http://media.aoltimewarner.com/media/press_view.cfm?release_num=55252240]
+{buttons: news, aollive, help}

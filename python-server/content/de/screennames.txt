@@ -1,0 +1,7 @@
+AOL-Namen
+Sie sind als {name} angemeldet.
+
+Der Betreiber dieses Servers legt neue AOL-Namen an und ändert Passwörter. Fragen Sie dort, wenn Sie einen weiteren Namen, ein neues Passwort oder einen Namen mit Einschränkungen für ein Kind möchten.
+
+Haben Sie sich mit einem neuen Namen angemeldet, nimmt AOL ihn in die Liste im Anmeldefenster auf.
+{buttons: parentalcontrols, help}

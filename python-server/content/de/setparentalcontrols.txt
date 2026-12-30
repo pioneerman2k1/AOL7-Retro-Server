@@ -1,0 +1,14 @@
+Kindersicherung einstellen
+Dieser AOL-Name hat keine Einschränkungen.
+
+Der Betreiber dieses Servers kann einen AOL-Namen auf Kids einstellen. Dann hat er:
+- nur die Web-Seiten unter den Stichwörtern kids und learning
+- keine Chat-Räume und Foren
+- keine eMail aus dem Internet
+
+Oder auf Teen. Dann kann er nur die Chat-Räume des Servers betreten, etwa die Lobby, aber keine, die Mitglieder eröffnen.
+
+Wer ein Passwort kennt, kann den AOL-Namen benutzen. Geben Sie also jedem Kind einen eigenen und behalten Sie Ihres für sich.
+
+Diese Grenzen gelten, solange man bei AOL angemeldet ist. Andere Programme auf diesem Computer halten sie nicht auf.
+{buttons: help}

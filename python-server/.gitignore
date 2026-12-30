@@ -1,0 +1,17 @@
+captures/
+__pycache__/
+*.key
+*.crt
+accounts.json*
+buddies/
+setup-tool/*.exe
+!setup-tool/aol7patch.exe
+setup-tool/*.res
+mail.db*
+boards.db*
+favorites.json
+setup-tool/libs/
+setup-tool/*.o
+setup-tool/libc98/*.o
+internet.json
+webpages/

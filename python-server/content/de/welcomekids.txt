@@ -1,0 +1,10 @@
+Willkommen, {name}!
+Sie sind online, mit AOL 7.0 von 2002.
+
+Spiele, Zeichentrick und Lernhilfen sind hier wie 2001.
+
+AOL Nachrichten:
+{headlines}
+
+Drücken Sie Strg+K und geben Sie ein Stichwort ein, etwa kids oder learning.
+{buttons: news, dice, lolonline, help, about}
